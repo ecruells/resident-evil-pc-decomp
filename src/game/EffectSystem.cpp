@@ -20,6 +20,7 @@
 // all recovered from assets/ResidentEvil.exe (see tools/mine_effect_tables.py
 // for the table dumps).
 #include "../Globals.h"
+#include "Vibration.h"
 #include "SpriteRenderer.h"
 #include "Entities.h"
 #include "BioCard.h"
@@ -759,6 +760,9 @@ static int effect_projectile_hit_check(int range, short x, short z)
                 pPVar->animFrameId = 0;
                 pPVar->action_behavior = 100;
                 pPVar->action_state = 0;
+                // Port-added, Dual Shock Ver. 0x80011c40: the splash hits.
+                Vib_Small(2, 0);
+                Vib_Large(7, 200, 0);
                 if (*health < 0) {
                     pPVar->animationId = 3;
                     pPVar->animFrameId = 0;

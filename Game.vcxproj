@@ -131,6 +131,7 @@
     <ClCompile Include="src\game\GameInit.cpp" />
     <ClCompile Include="src\game\MainLoop.cpp" />
     <ClCompile Include="src\game\LogosScreen.cpp" />
+    <ClCompile Include="src\game\Vibration.cpp" />
     <ClCompile Include="src\game\DebugScreens.cpp" />
     <ClCompile Include="src\game\DebugMenu.cpp" />
     <ClCompile Include="src\game\DebugSaveLoad.cpp" />
@@ -227,6 +228,8 @@
     <ClInclude Include="src\marni\Marni3DObject.h" />
     <ClInclude Include="src\marni\MarniInput.h" />
     <ClInclude Include="src\marni\MarniXInput.h" />
+    <ClInclude Include="src\marni\PadAnalog.h" />
+    <ClInclude Include="src\game\Vibration.h" />
     <ClInclude Include="src\marni\MarniSound.h" />
     <ClInclude Include="src\game\SpriteRenderer.h" />
     <ClInclude Include="src\game\Ps1EndingCredits.h" />

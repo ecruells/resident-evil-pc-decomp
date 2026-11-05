@@ -80,6 +80,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include <cstdlib>
 
 extern void ResetJointTransforms(void);                            // 0x0048bad0
@@ -696,6 +697,8 @@ void adder_behavior_bite(void)
         && g_collPushDepthZLo != 0
         && g_playerEntity.isBeingAttackedFlag == 0 && (AD_PATH_B & 1) != 0) {
         Snd_em(1);
+        // Port-added, Dual Shock Ver. STAGE3 0x8011f2ec: the snake strikes.
+        Vib_Small(5, 0);
 
         unsigned int c0 = (unsigned int)rand() & 1;
         unsigned int c1 = (unsigned int)rand() & 1;

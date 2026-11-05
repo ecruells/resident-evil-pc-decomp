@@ -481,6 +481,28 @@ extern bool          g_bPs1FmvSubtitles;      // [Game] Ps1FmvSubtitles
 // and DMF/DME. Off by default, so the original's masks are what ship.
 extern bool          g_bSkipUnskippableFmv;    // [Game] SkipUnskippableFmv
 
+// Port-added: the Director's Cut - Dual Shock Ver. (SLUS_007.47) features and
+// the audio settings its options screen has. All of them work in every mode;
+// the Dual Shock assets themselves come from the asset migrator's DC tab
+// (docs/DUALSHOCK_VERSION.md).
+//   [Sound] DualShockMusic  - play <tree>/Sound/DUALSHOCK/<file> in place of
+//                             Sound/<file> (the Dual Shock soundtrack)
+//   [Sound] DualShockMovies - play <tree>/Movie/DUALSHOCK/<name>.mp4 in place of
+//                             the movie (the re-scored FMVs)
+//   [Sound] Mono            - mix every sound down to mono (the PS1 MONAURAL)
+//   [Sound] BgmVolume / SeVolume - 0..10, 10 = as the game sets it
+//   [Input] AnalogStick     - PAD_ANALOG_* (how the left stick moves the player)
+//   [Input] Vibration       - rumble on a pad that has motors
+#include "marni/PadAnalog.h"
+extern bool          g_bDualShockMusic;
+extern bool          g_bDualShockMovies;
+extern bool          g_bAudioMono;
+extern int           g_iBgmVolume;
+extern int           g_iSeVolume;
+#define AUDIO_VOLUME_MAX 10
+extern int           g_iPadAnalogMode;       // PAD_ANALOG_*, marni/PadAnalog.h
+extern bool          g_bVibration;
+
 // Port-added: force the Saturn's Battle Game title item on, without having
 // cleared a game first. The Saturn gates that item on one flag - save byte 0xBF,
 // raised by any ending (ENDING.PRG 0x0602DC28) or by the port-2 X+Y+Z+Start

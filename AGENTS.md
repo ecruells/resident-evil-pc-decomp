@@ -37,6 +37,15 @@ original's quirks are preserved rather than cleaned up.
   dresses that character's cutscene NPC (`LoadNpcOutfit`: the outfit's mesh and
   texture on the NPC's own skeleton and animations, as the DC builds its own).
 
+- **Director's Cut - Dual Shock Ver. (SLUS_007.47) features.** All
+  port-added on top of every mode and off by default: the content warning
+  before the logos (`LogosScreen.cpp`), the Dual Shock soundtrack / re-scored
+  movies (`<tree>/Sound|Movie/DUALSHOCK`, `SetAssetDualShock`), mono output and
+  BGM/SE volume (OPTIONS > AUDIO, `Sound_SetBankIsBgm`), the analog stick modes
+  (`src/marni/PadAnalog.h`) and vibration (`src/game/Vibration.cpp`, including
+  the DS rooms' SCD opcodes 0x4F-0x52, gated on `DC/DUALSHOCK.TXT`). The DC tab
+  of the asset migrator imports that disc. See `docs/DUALSHOCK_VERSION.md`.
+
 - **WebP backgrounds and HD textures (port-added, no original address).** A
   `Stage<n>/rc*.webp` stands in for the `.pak` of the same name
   (`src/game/RoomBackgroundWebp.cpp`; overlay `.webp`, overlay `.pak`, base
@@ -79,6 +88,7 @@ sources for this repo:
 | `Biohazard.exe` | Japanese MediaKite PC release | the features, text and data the USA build does not have; the JPN tables in `src/game/JpnTextTables.cpp` were generated from it |
 | `SLUS_001.70` | original PS1 USA release (1997) | PS1-side engine/format analysis; names were aligned to the PC decomp |
 | `SLUS_005.51` | PS1 Director's Cut (1997) | Arrange mode, new rooms/enemies/items and other DC-only data; functions/globals named from `SLUS_001.70`. See `docs/PSX_DIRECTORS_CUT_ANALYSIS.md` |
+| `SLUS_007.47` | PS1 Director's Cut - Dual Shock Ver. (1998) | the warning screen, analog, vibration and its SCD opcodes; 337 functions named from `SLUS_005.51` with `tools/psx_align.py`. See `docs/DUALSHOCK_VERSION.md` |
 
 - Query code through the MCP Ghidra server. **If the server is unavailable,
   stop and ask the user for help — do not guess code from memory.**

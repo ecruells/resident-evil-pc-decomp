@@ -10,6 +10,8 @@
 
 namespace re1 {
 
+class DiscImage;
+
 struct PcMigrationOptions {
     // Either an already-extracted folder or a disc image, per sourceIsImage.
     std::string sourcePath;
@@ -92,7 +94,37 @@ struct DcMigrationOptions {
     // Stage*/RC*.pak once the migration is done and need ffmpeg with libwebp.
     BackgroundFormat backgroundFormat = BackgroundFormat::Pak;
     int webpQuality = 90;           // libwebp quality when the format is lossy
+
+    // The Dual Shock re-release (SLUS_007.47, "Director's Cut - Dual Shock
+    // Ver."), detected from the disc (isDualShockDisc). It is the Director's
+    // Cut with a new soundtrack, re-scored FMVs, a content warning before the
+    // logos, analog and vibration support; the overlay itself is built from
+    // it exactly as from the DC disc. What it adds goes into every base tree
+    // that exists (<target>/USA, <target>/JPN), so the game can offer it in
+    // any mode. The options below are ignored on any other disc.
+    //   - dualShockMusic: every BGM channel rendered from the disc's SEP
+    //     sequences into <tree>/Sound/DUALSHOCK ([Sound] DualShockMusic=1).
+    bool dualShockMusic = true;
+    AudioFormat dualShockMusicFormat = AudioFormat::Wav;
+    int dualShockOggQuality = 6;
+    //   - dualShockMovies: ZMOVIE/*.STR -> <tree>/Movie/DUALSHOCK/<PC name>.mp4
+    //     ([Sound] DualShockMovies=1). Needs ffmpeg. On a Dual Shock disc this
+    //     replaces convertMovies: the disc has no un-rescored movies.
+    bool dualShockMovies = false;
+    //   - DATA/GWARNIN1.TIM -> <tree>/Data/GWARNIN1.TIM, the content warning
+    //     the game shows before the logos whenever the file is there.
+    bool dualShockWarning = true;
 };
+
+// True for the Dual Shock re-release: its DATA/GWARNIN1.TIM (the content
+// warning) and ZMOVIE/ folder exist on no other Resident Evil disc.
+bool isDualShockDisc(const DiscImage& img);
+
+// The marker <target>/DC/DUALSHOCK.TXT: present when the DC overlay was built
+// from the Dual Shock disc. Its rooms then carry that build's SCD opcodes
+// 0x4F-0x52 (vibration), which the PC release uses for other commands, so the
+// game reads the marker to know how to decode them.
+inline const char* dualShockMarkerName() { return "DUALSHOCK.TXT"; }
 
 struct SaturnMigrationOptions {
     // The Sega Saturn disc image (the track-1 .bin, or its .cue). Track 1 is

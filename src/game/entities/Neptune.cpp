@@ -168,6 +168,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include <cstdlib>
 
 extern void ResetJointTransforms(void);                            // 0x0048bad0
@@ -937,6 +938,18 @@ static void neptune_devour_carry(void)
         g_playerEntityPointer.scaMatrixData.localMatrix.t[0] = NE_POS->x;
         g_playerEntityPointer.scaMatrixData.localMatrix.t[2] = NE_POS->z;
         ENTITY->action_state++;
+        // Port-added, Dual Shock Ver. STAGE4 0x80129df0: the jaws close on the
+        // player - a thump, then the gulp.
+        Vib_Large(5, 250, 0);
+        Vib_LargeRamp(10, 250, 0, 5);
+        Vib_Small(5, 0);
+        Vib_Small(8, 10);
+        Vib_Small(10, 21);
+        Vib_Small(10, 35);
+        Vib_Large(10, 250, 15);
+        Vib_Large(10, 250, 26);
+        Vib_Large(10, 200, 40);
+        Vib_LargeRamp(45, 200, 0, 50);
     }
 
     if (ENTITY->animation_frame_id < 3) {
@@ -1196,6 +1209,8 @@ static void neptune_bite_close(void)
         g_playerEntityPointer.animFrameId = 0xB;
         g_playerEntityPointer.action_behavior = 0;
         g_playerEntityPointer.action_state = 0;
+        // Port-added, Dual Shock Ver. STAGE4 0x8012bcc4: the jaws clamp.
+        Vib_LargeRamp(10, 0, 200, 0);
     }
     Add_speedXZ(0);
 }
@@ -1215,6 +1230,9 @@ static void neptune_bite_seize(void)
         g_playerEntityPointer.unk_8c = 3;
         g_playerEntityPointer.unk_bf = 0;
         NE_STRUGGLE = 0x5A;
+        // Port-added, Dual Shock Ver. STAGE4 0x8012be44.
+        Vib_LargeRamp(10, 0, 200, 0);
+        Vib_Small(6, 5);
     }
 
     if ((ENTITY->animation_frame_id & 3) == 0) {
@@ -1252,6 +1270,10 @@ static void neptune_bite_shake(void)
             Effect_CreateBillboard(0x17, 8, 0,
                                    &g_playerEntityPointer.jointsStructs[0xB].world,
                                    &g_playerPosScratch, 0);
+            // Port-added, Dual Shock Ver. STAGE4 0x8012c300: each chomp.
+            Vib_LargeRamp(15, 130, 180, 0);
+            Vib_Small(4, 0);
+            Vib_Small(4, 10);
         }
 
         if (g_playerEntityPointer.health < 0) {
@@ -1300,6 +1322,8 @@ static void neptune_bite_shake(void)
         g_playerEntityPointer.attackAnim = 2;
         g_playerEntityPointer.unk_8c = 0;
         Snd_em(1);
+        // Port-added, Dual Shock Ver. STAGE4 0x8012c57c: the shark flings the player off.
+        Vib_Large(30, 80, 0);
     }
 }
 

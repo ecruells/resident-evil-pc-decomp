@@ -293,6 +293,18 @@ BOOL CheckVideoFileExists(const char* filename)
         return TRUE;
     }
 
+    // Port-added: with [Sound] DualShockMovies=1 the Dual Shock Ver.'s
+    // re-scored movie, <tree>/Movie/DUALSHOCK/<name>.mp4, which the asset
+    // path resolves ahead of everything else. An HD movie has the original
+    // score, so the choice of music outranks it.
+    char modern[MAX_PATH];
+    if (g_bDualShockMovies && PreferModernSibling(filename, modern, sizeof(modern)) &&
+        strstr(modern, "DUALSHOCK") != NULL) {
+        strcpy_s(g_videoFilePath, sizeof(g_videoFilePath), modern);
+        Ps1EndingCredits_SetVideoPath(g_videoFilePath);
+        return TRUE;
+    }
+
     // Port-added: an HD movie, "HD/<TREE>/MOVIE/<name>.mp4" (the asset
     // migrator's HD Pack tab), stands in for the tree's own movie.
     char key[MAX_PATH];
@@ -304,7 +316,6 @@ BOOL CheckVideoFileExists(const char* filename)
         return TRUE;
     }
 
-    char modern[MAX_PATH];
     if (PreferModernSibling(filename, modern, sizeof(modern))) {
         strcpy_s(g_videoFilePath, sizeof(g_videoFilePath), modern);
         Ps1EndingCredits_SetVideoPath(g_videoFilePath);

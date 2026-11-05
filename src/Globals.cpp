@@ -2028,6 +2028,16 @@ bool           g_bSkipUnskippableFmv = false;
 bool           g_bSaturnBattleGame = false;
 bool           g_bWesternDifficultyOption = false;
 
+// Port-added Dual Shock Ver. / audio settings (Globals.h). Off, or at the
+// value the game always had, so the USA build is unchanged by default.
+bool           g_bDualShockMusic = false;
+bool           g_bDualShockMovies = false;
+bool           g_bAudioMono = false;
+int            g_iBgmVolume = AUDIO_VOLUME_MAX;
+int            g_iSeVolume = AUDIO_VOLUME_MAX;
+int            g_iPadAnalogMode = PAD_ANALOG_CLASSIC;
+bool           g_bVibration = false;
+
 // ---------------------------------------------------------------------------
 // re1_rand / re1_srand (port-only)
 // The PS1's rand (SLUS_005.51 0x8005f6d0, SLUS_001.70 equivalent 0x8005f7a4)

@@ -765,6 +765,8 @@ static void bgm_load_group(unsigned char group, int slotCount)
 
         ch->slot = loop;
         pan_set(bank, 0);
+        // Port-added: the channel is music, for [Sound] BgmVolume.
+        Sound_SetBankIsBgm(bank, 1);
 
         // 0x0047f4df: three tracks load muted and are faded up later by the SCD
         // volume opcodes; everything else comes in at the default BGM volume.

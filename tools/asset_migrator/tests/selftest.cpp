@@ -411,6 +411,11 @@ int cmdDc(int argc, char** argv) {
         if (std::strcmp(argv[i], "--no-subs") == 0) o.fmvSubtitles = false;
         if (std::strcmp(argv[i], "--no-verify") == 0) o.verify = false;
         if (std::strcmp(argv[i], "--ffmpeg") == 0 && i + 1 < argc) o.ffmpegPath = argv[++i];
+        // Dual Shock Ver. disc only (ignored on any other).
+        if (std::strcmp(argv[i], "--ds-no-music") == 0) o.dualShockMusic = false;
+        if (std::strcmp(argv[i], "--ds-ogg") == 0) o.dualShockMusicFormat = AudioFormat::Ogg;
+        if (std::strcmp(argv[i], "--ds-movies") == 0) o.dualShockMovies = true;
+        if (std::strcmp(argv[i], "--ds-no-warning") == 0) o.dualShockWarning = false;
         parseBackgroundArg(argc, argv, &i, &o.backgroundFormat, &o.webpQuality);
     }
     re1::Progress p = consoleProgress();

@@ -39,6 +39,11 @@ void ConfigFile_Save(void);
 // included.
 void ConfigFile_SaveGameSettings(int gameMode, int regionJpn);
 
+// Write only the [Sound] keys and [Input] AnalogStick / Vibration (Globals.h):
+// what the in-game options menu changes, which must not write [Game] Mode -
+// a Battle Game run borrows Saturn mode while it lasts.
+void ConfigFile_SaveSoundSettings(void);
+
 // The [Textures] HdTextures value ConfigFile_SaveGameSettings() writes. Like
 // Mode and Region it only takes effect on the next start, so the running
 // setting (HdTextures_ReplaceEnabled) is not touched. Until this is called the

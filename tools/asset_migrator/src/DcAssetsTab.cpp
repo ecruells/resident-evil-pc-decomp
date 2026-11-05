@@ -4,16 +4,20 @@
 #include "FfmpegRow.h"
 #include "RunPanel.h"
 #include "Worker.h"
+#include "core/DiscImage.h"
 #include "core/Migrate.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 namespace {
@@ -72,6 +76,53 @@ DcAssetsTab::DcAssetsTab(QLineEdit* target, BackgroundFormatRow* backgrounds,
     form->addRow(QString(), m_subs);
     form->addRow(QString(), m_verify);
 
+    // Dual Shock Ver.: enabled once the image is recognised as that disc.
+    m_dsGroup = new QGroupBox(tr("Dual Shock Ver. additions"), this);
+    m_dsStatus = new QLabel(m_dsGroup);
+    m_dsStatus->setWordWrap(true);
+    m_dsMusic = new QCheckBox(
+        tr("Dual Shock soundtrack (SEP sequences -> <tree>/Sound/DUALSHOCK)"), m_dsGroup);
+    m_dsMusic->setChecked(true);
+    m_dsMusic->setToolTip(
+        tr("Renders every BGM channel of the Dual Shock Ver.'s new soundtrack under\n"
+           "the PC file names, into Sound/DUALSHOCK of every base tree (USA/JPN)\n"
+           "that exists. The tree's own Sound files are not touched; the game plays\n"
+           "these in any mode when OPTIONS > AUDIO > DUAL SHOCK MUSIC is on."));
+    m_dsFormat = new QComboBox(m_dsGroup);
+    m_dsFormat->addItem(tr("WAV"), (int)re1::AudioFormat::Wav);
+    m_dsFormat->addItem(tr("Ogg Vorbis (needs ffmpeg with libvorbis)"), (int)re1::AudioFormat::Ogg);
+    m_dsQuality = new QSpinBox(m_dsGroup);
+    m_dsQuality->setRange(0, 10);
+    m_dsQuality->setValue(6);
+    m_dsQuality->setToolTip(tr("libvorbis quality, 0-10"));
+    m_dsMovies = new QCheckBox(
+        tr("Dual Shock movies (ZMOVIE/*.STR -> <tree>/Movie/DUALSHOCK, needs ffmpeg)"),
+        m_dsGroup);
+    m_dsMovies->setChecked(false);
+    m_dsMovies->setToolTip(
+        tr("The FMVs with the Dual Shock Ver.'s music, under the PC FMV names.\n"
+           "Played in any mode when OPTIONS > AUDIO > DUAL SHOCK MOVIES is on.\n"
+           "This disc has no other movies, so \"Convert movies\" above does\n"
+           "nothing for it: DC/Movie is left as an earlier run made it."));
+    m_dsWarning = new QCheckBox(
+        tr("Content warning screen (DATA/GWARNIN1.TIM -> <tree>/Data)"), m_dsGroup);
+    m_dsWarning->setChecked(true);
+    m_dsWarning->setToolTip(
+        tr("\"This game contains scenes of explicit violence and gore\": shown\n"
+           "before the logos, as the Dual Shock Ver. does, whenever the file is there."));
+    auto* fmtRow = new QWidget(m_dsGroup);
+    auto* fmtLayout = new QHBoxLayout(fmtRow);
+    fmtLayout->setContentsMargins(0, 0, 0, 0);
+    fmtLayout->addWidget(m_dsFormat, 1);
+    fmtLayout->addWidget(new QLabel(tr("Quality:"), fmtRow));
+    fmtLayout->addWidget(m_dsQuality);
+    auto* dsForm = new QFormLayout(m_dsGroup);
+    dsForm->addRow(m_dsStatus);
+    dsForm->addRow(QString(), m_dsMusic);
+    dsForm->addRow(tr("Music format:"), fmtRow);
+    dsForm->addRow(QString(), m_dsMovies);
+    dsForm->addRow(QString(), m_dsWarning);
+
     m_run = new RunPanel(this);
 
     auto* note = new QLabel(
@@ -93,9 +144,18 @@ DcAssetsTab::DcAssetsTab(QLineEdit* target, BackgroundFormatRow* backgrounds,
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(note);
     layout->addLayout(form);
+    layout->addWidget(m_dsGroup);
     layout->addWidget(m_run, 1);
 
     connect(browseImage, &QPushButton::clicked, this, &DcAssetsTab::onBrowseImage);
+    connect(m_image, &QLineEdit::editingFinished, this, &DcAssetsTab::onImageChanged);
+    connect(m_dsFormat, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                m_dsQuality->setEnabled(m_dsFormat->currentData().toInt() ==
+                                        (int)re1::AudioFormat::Ogg);
+            });
+    m_dsQuality->setEnabled(false);
+    onImageChanged();
 
     m_run->setTaskFactory([this]() -> Worker* {
         re1::DcMigrationOptions opts;
@@ -108,6 +168,12 @@ DcAssetsTab::DcAssetsTab(QLineEdit* target, BackgroundFormatRow* backgrounds,
         opts.ffmpegPath = m_ffmpeg->path();
         opts.backgroundFormat = m_backgrounds->format();
         opts.webpQuality = m_backgrounds->quality();
+        // The core ignores these unless the disc is the Dual Shock Ver.
+        opts.dualShockMusic = m_dsMusic->isChecked();
+        opts.dualShockMusicFormat = (re1::AudioFormat)m_dsFormat->currentData().toInt();
+        opts.dualShockOggQuality = m_dsQuality->value();
+        opts.dualShockMovies = m_dsMovies->isChecked();
+        opts.dualShockWarning = m_dsWarning->isChecked();
         return new Worker(
             [opts](const re1::Progress& p, QString& error) {
                 std::string err;
@@ -122,5 +188,23 @@ void DcAssetsTab::onBrowseImage() {
     const QString f = QFileDialog::getOpenFileName(
         this, tr("Select the Director's Cut disc image"), m_image->text(),
         tr("Disc images (*.bin *.cue *.iso);;All files (*)"));
-    if (!f.isEmpty()) m_image->setText(f);
+    if (!f.isEmpty()) {
+        m_image->setText(f);
+        onImageChanged();
+    }
+}
+
+void DcAssetsTab::onImageChanged() {
+    bool dualShock = false;
+    const QString path = m_image->text();
+    if (!path.isEmpty() && QFileInfo(path).isFile()) {
+        re1::DiscImage img;
+        std::string err;
+        if (img.open(path.toStdString(), &err)) dualShock = re1::isDualShockDisc(img);
+    }
+    m_dsGroup->setEnabled(dualShock);
+    m_dsStatus->setText(
+        dualShock ? tr("Dual Shock Ver. disc detected: its own content can be imported too.")
+                  : tr("Select the Director's Cut - Dual Shock Ver. disc (SLUS_007.47) "
+                       "to import its soundtrack, re-scored movies and warning screen."));
 }

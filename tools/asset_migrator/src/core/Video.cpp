@@ -296,7 +296,11 @@ bool strParseFromDisc(const DiscImage& img, const DiscEntry& entry, Movie* out,
             const uint8_t submode = raw[18];
             if (submode & 0x04) {
                 mov.audio.insert(mov.audio.end(), raw + 24, raw + 24 + 2304);
-            } else if (submode & 0x02) {
+            } else if ((submode & 0x02) ||
+                       ((submode & 0x08) && std::memcmp(raw + 24, kMagic, 4) == 0)) {
+                // The Dual Shock disc's ED2/ED4/ED5 flag their video sectors
+                // as data (submode 0x48), not video (0x42); the STR header
+                // still identifies them.
                 if (demuxVideoSector(raw + 24, 2048, &mov, &byFrame, &order))
                     mov.videoSectorEnd = s + 1;
             }

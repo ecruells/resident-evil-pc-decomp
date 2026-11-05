@@ -71,6 +71,7 @@ set(RE1_SOURCES
     src/game/JpnTextTables.cpp
     src/game/LabSlides.cpp
     src/game/LogosScreen.cpp
+    src/game/Vibration.cpp
     src/game/MainLoop.cpp
     src/game/MainMenu.cpp
     src/game/MenuData.cpp

@@ -1,6 +1,7 @@
 // WindowProc.cpp - Main window procedure + keyboard input handling
 // WindowProc (0x00441170), OnKeyDown (0x00497830)
 #include "Globals.h"
+#include "game/Vibration.h"
 #include <mmsystem.h>
 
 // ============================================================================
@@ -109,6 +110,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                     g_bMCIVideoEvent = TRUE;
                 }
                 PauseSounds();
+                Vib_Reset();    // port-added: no motor left running unfocused
             } else {
                 // Window activated
                 g_bWindowFocused = TRUE;

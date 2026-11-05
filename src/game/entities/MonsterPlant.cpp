@@ -77,6 +77,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include <cstdlib>
 
 extern void ResetJointTransforms(void);                                   // 0x0048bad0
@@ -958,6 +959,9 @@ void mp_step_01(void)
     g_playerEntity.flags = (unsigned char)(g_playerEntity.flags | 2);
 
     Snd_em(2);
+    // Port-added, Dual Shock Ver. STAGE1 0x8011fa54 (same code in STAGE4/6): the vine seizes.
+    Vib_Small(8, 0);
+    Vib_LargeRamp(20, 80, 130, 0);
 }
 
 // 0x0045b840 - step 2: reel the player in, then start the drain.
@@ -1003,6 +1007,8 @@ void mp_step_03(void)
         ENTITY->timing_control = 0;
         // action_state 2 -> DAT_004c10b0[2], the player's release handler.
         g_playerEntity.action_state = 2;
+        // Port-added, Dual Shock Ver. STAGE1 0x8011feb8: the vine lets go.
+        Vib_LargeRamp(25, 150, 0, 0);
     }
 }
 
@@ -1071,6 +1077,9 @@ void mp_step_06(void)
             }
             g_playerEntity.isBeingAttackedFlag = (unsigned char)(front + 1);
             g_playerEntity.action_behavior     = (unsigned char)(front + 0x66);
+            // Port-added, Dual Shock Ver. STAGE1 0x8012040c: the bite lands.
+            Vib_Large(5, 100, 0);
+            Vib_Small(3, 0);
             g_playerEntity.health = (short)(g_playerEntity.health - 2);
             if (g_playerEntity.health < 0) {
                 g_playerEntity.health = 0;
@@ -1214,6 +1223,9 @@ void player_plant_hold_01(void)
     Joint_move(0, g_playerEntity.emdScratchPtr1, g_playerEntity.emdScratchPtr2, 0x80);
     if (g_playerEntity.animation_frame_id > 0x18) {
         g_playerEntity.animation_frame_id = 0x0A;
+        // Port-added, Dual Shock Ver. STAGE1 0x80121b94: a pulse every struggle cycle.
+        Vib_LargeRamp(10, 80, 130, 0);
+        Vib_LargeRamp(10, 130, 80, 10);
     }
 }
 

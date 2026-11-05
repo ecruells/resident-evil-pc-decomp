@@ -175,6 +175,26 @@ compile-time `GAME_DATA_ROOT_JPN`, so an overlay
 copy would never be read. `Verify` runs
 the coverage and background checks afterwards.
 
+**Director's Cut - Dual Shock Ver.** (SLUS_007.47) is accepted as the source as
+well, and recognised by its `DATA/GWARNIN1.TIM` / `ZMOVIE/` folder; the tab then
+enables a *Dual Shock Ver. additions* group. Its overlay is built as from the
+DC, and these go into every base tree that exists (`<target>/USA`, `/JPN`):
+
+- **Dual Shock soundtrack** -> `Sound/DUALSHOCK/BGM_xx` (WAV or Ogg Vorbis, plus
+  an `AUDIO.TXT`): the disc's new SEP sequences rendered like the PS1 audio
+  import. The disc keeps every track in the DC's slot, so the same manifest
+  names them. Played in any mode with OPTIONS > AUDIO > DUAL SHOCK MUSIC.
+- **Dual Shock movies** (optional, ffmpeg) -> `Movie/DUALSHOCK/<PC name>.mp4`,
+  the FMVs with the new score (OPTIONS > AUDIO > DUAL SHOCK MOVIES). `STFR`,
+  its one staff roll, has no PC slot and is skipped. *Convert movies* does
+  nothing for this disc, which has no other movies.
+- **Warning screen** -> `Data/GWARNIN1.TIM`, shown before the logos.
+- `DC/DUALSHOCK.TXT` marks the overlay's rooms as the Dual Shock build's, whose
+  script opcodes 0x4F-0x52 are vibration; a plain DC run removes it.
+
+Its ED2/ED4/ED5 flag their video sectors as data rather than video; the STR
+reader accepts both. See `docs/DUALSHOCK_VERSION.md`.
+
 The other files written outside `<target>/DC` are the **bonus outfits**: the
 arrange game's player models, copied into the base tree's `Enemy` folder
 (`<target>/USA` and/or `<target>/JPN`, whichever exists) as `EM1052.EMD`

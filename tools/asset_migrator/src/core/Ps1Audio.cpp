@@ -483,6 +483,55 @@ int removePs1Audio(const std::string& treeRoot, const Progress& progress) {
     return removed;
 }
 
+bool migrateDualShockBgm(const DiscImage& img, const std::string& outDir,
+                         AudioFormat format, int oggQuality,
+                         const std::string& ffmpegPath, const Progress& progress,
+                         std::string* error, int* written) {
+    if (written) *written = 0;
+    if (!makeDirs(outDir)) {
+        if (error) *error = "cannot create " + outDir;
+        return false;
+    }
+    std::map<int, std::vector<uint8_t>> cache;
+    int n = 0;
+    std::string list =
+        "; Written by the asset migrator: the Director's Cut - Dual Shock Ver.\n"
+        "; soundtrack, rendered from its SEP sequences.\n";
+    for (size_t i = 0; i < kPs1BgmCount; ++i) {
+        if (progress.isCancelled()) {
+            if (error) *error = "cancelled";
+            return false;
+        }
+        const Ps1BgmEntry& e = kPs1Bgm[i];
+        progress.phase((int)i, (int)kPs1BgmCount, std::string("Dual Shock BGM ") + e.pcName);
+        Clip c;
+        std::string err;
+        if (!renderOne(img, e, cache, &c, &err)) {
+            progress.info(std::string("  ") + e.pcName + ": " + err + ", skipped");
+            continue;
+        }
+        const std::string stem = joinPath(outDir, toUpper(e.pcName));
+        const bool ogg = format == AudioFormat::Ogg;
+        if (!writeAudioClipAtomically(c, format, ffmpegPath, oggQuality,
+                                      stem + (ogg ? ".ogg" : ".WAV"),
+                                      stem + (ogg ? ".WAV" : ".ogg"), error))
+            return false;
+        ++n;
+        list += "Sound/DUALSHOCK/" + toUpper(e.pcName) + (ogg ? ".ogg" : ".WAV") + "\n";
+    }
+    // The same list the PS1 audio import writes. Beyond the record, it is what
+    // makes the game mix at 44.1 kHz: with [Sound] DualShockMusic=1 its probe
+    // for Sound/AUDIO.TXT resolves to this one.
+    if (n > 0 &&
+        !writeFile(joinPath(outDir, ps1AudioListName()),
+                   std::vector<uint8_t>(list.begin(), list.end()))) {
+        if (error) *error = "cannot write " + joinPath(outDir, ps1AudioListName());
+        return false;
+    }
+    if (written) *written = n;
+    return true;
+}
+
 bool renderPs1Bgm(const DiscImage& img, const std::string& pcName,
                   const std::string& wavPath, std::string* error) {
     std::map<int, std::vector<uint8_t>> cache;

@@ -50,6 +50,19 @@ bool migratePs1Audio(const DiscImage& img, const std::string& treeRoot,
 // the number of files removed (0 when the tree has no PS1 audio).
 int removePs1Audio(const std::string& treeRoot, const Progress& progress);
 
+// The Dual Shock re-release's soundtrack. That disc keeps every SEPxx.HSB in
+// the slot the Director's Cut has it - same three tracks per file, same group
+// and track the game asks for - with new sequences and instruments, so the
+// manifest's (group, track) -> PC name table applies unchanged. Every BGM
+// channel is rendered into `outDir` (<tree>/Sound/DUALSHOCK) under its PC
+// name; the game reads that folder ahead of Sound/ while [Sound]
+// DualShockMusic=1. Nothing in the tree's own Sound/ is touched. `written`
+// receives the number of files written.
+bool migrateDualShockBgm(const DiscImage& img, const std::string& outDir,
+                         AudioFormat format, int oggQuality,
+                         const std::string& ffmpegPath, const Progress& progress,
+                         std::string* error, int* written = nullptr);
+
 // Render one BGM channel (g_BgmNameTable name, e.g. "BGM_00") to a WAV at
 // `wavPath`, for the headless self-test.
 bool renderPs1Bgm(const DiscImage& img, const std::string& pcName,

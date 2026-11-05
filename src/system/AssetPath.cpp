@@ -403,6 +403,62 @@ static int ProbeFile(const char* candidate)
     return 1;
 }
 
+// ---------------------------------------------------------------------------
+// Port-added: the Director's Cut - Dual Shock Ver. soundtrack and movies.
+// The asset migrator puts them in <tree>/Sound/DUALSHOCK and
+// <tree>/Movie/DUALSHOCK of the base tree, under the names the game already
+// asks for, so they serve every mode. While a switch is on, a file there is
+// taken ahead of the overlay and of the tree's own Sound/ or Movie/ file.
+// ---------------------------------------------------------------------------
+static int s_dualShockMusic = 0;
+static int s_dualShockMovies = 0;
+
+void SetAssetDualShock(int music, int movies)
+{
+    s_dualShockMusic = music ? 1 : 0;
+    s_dualShockMovies = movies ? 1 : 0;
+}
+
+// Length of `folder` plus its separator when `tail` starts with it, else 0.
+static size_t MatchTopFolder(const char* tail, const char* folder)
+{
+    size_t i = 0;
+    for (; folder[i] != '\0'; i++) {
+        char c = tail[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != folder[i]) return 0;
+    }
+    return (tail[i] == '\\' || tail[i] == '/') ? i + 1 : 0;
+}
+
+// The DUALSHOCK copy of `tail` in the base tree, written to `out`, when that
+// switch is on and the file (or, for a .wav, the .ogg beside it - AudioFile
+// takes that one) exists. The unnormalized path is returned, like
+// ResolveAssetRoot's.
+static const char* ResolveDualShock(const char* tail, char* out, size_t outSize)
+{
+    size_t n = 0;
+    if (s_dualShockMusic) n = MatchTopFolder(tail, "sound");
+    if (n == 0 && s_dualShockMovies) n = MatchTopFolder(tail, "movie");
+    if (n == 0) return NULL;
+
+    char candidate[300];
+    const int c = sprintf_s(candidate, sizeof(candidate), "%s%.*sDUALSHOCK%c%s", s_assetRoot,
+                            (int)n, tail, PATH_SEP, tail + n);
+    if (c < 0) return NULL;
+    int there = ProbeFile(candidate);
+    if (!there && c >= 4 && candidate[c - 4] == '.' && (candidate[c - 3] | 0x20) == 'w' &&
+        (candidate[c - 2] | 0x20) == 'a' && (candidate[c - 1] | 0x20) == 'v') {
+        char ogg[300];
+        memcpy(ogg, candidate, (size_t)c - 3);
+        memcpy(ogg + c - 3, "ogg", 4);
+        there = ProbeFile(ogg);
+    }
+    if (!there) return NULL;
+    if (sprintf_s(out, outSize, "%s", candidate) < 0) return NULL;
+    return out;
+}
+
 // Length of the recognized root form `path` starts with, 0 when it is not an
 // asset-rooted path. Both compile-time variants are always matched so a path
 // built against either the debug ("assets") or retail root is remapped, e.g.
@@ -531,6 +587,13 @@ const char* ResolveAssetRoot(const char* path, char* out, size_t outSize)
     if (matchLen == 0) return path; // Not an asset-rooted path.
 
     const char* tail = path + matchLen;
+
+    // Port-added: the Dual Shock Ver. music / movies, when switched on, ahead
+    // of everything else (see ResolveDualShock).
+    if (s_dualShockMusic || s_dualShockMovies) {
+        const char* ds = ResolveDualShock(tail, out, outSize);
+        if (ds != NULL) return ds;
+    }
 
     // Content-mode overlay first (config.ini [Game] Mode). A non-OG mode ships
     // only the files it changes or adds, so a miss here is the normal case and

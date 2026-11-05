@@ -5,6 +5,7 @@
 #include "../platform/platform.h"
 #include "../marni/MarniInput.h"
 #include "../marni/MarniXInput.h"
+#include "Vibration.h"
 #include <cstring>
 
 // ============================================================================
@@ -337,6 +338,10 @@ DWORD PlayerPad_Update(void)
 		g_PlayerDpadHeld = 0;
 		g_PlayerDpadPressed = 0;
 	}
+
+	// Port-added: the Dual Shock Ver. ticks its rumble channels and drives the
+	// motors in its pad update (0x8003baf8, SLUS_007.47); see Vibration.h.
+	Vib_Update(g_debugMenuOpen != 0);
 
 	return g_button_pressed_id;
 }

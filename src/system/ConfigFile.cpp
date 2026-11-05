@@ -61,7 +61,19 @@ const OwnedKey kGameKeys[] = {
     { "Game",   "BattleGame" },
     { "Game",   "WesternDifficulty" },
     { "Textures", "HdTextures" },
+    // Port-added Dual Shock Ver. / audio settings (Globals.h).
+    { "Sound",  "DualShockMusic" },
+    { "Sound",  "DualShockMovies" },
+    { "Sound",  "Mono" },
+    { "Sound",  "BgmVolume" },
+    { "Sound",  "SeVolume" },
+    { "Input",  "AnalogStick" },
+    { "Input",  "Vibration" },
 };
+
+// The first of the sound / pad keys above, the ones the in-game options menu
+// can change too (ConfigFile_SaveSoundSettings).
+const int kFirstSoundKey = 8;
 
 // -1 = not chosen in the menu: write what is running.
 int s_hdTexturesPending = -1;
@@ -308,6 +320,37 @@ const char* ConfigFile_Find(void)
 // missing name falls back to OG rather than refusing to start: a typo should
 // give the stock game, not a black screen.
 // ---------------------------------------------------------------------------
+// [Input] AnalogStick <-> PAD_ANALOG_*. A number is accepted too.
+static const char* const kPadAnalogNames[PAD_ANALOG_MODE_COUNT] = {
+    "CLASSIC", "DUALSHOCK", "OFF"
+};
+
+static const char* PadAnalogModeName(int mode)
+{
+    if (mode < 0 || mode >= PAD_ANALOG_MODE_COUNT) mode = PAD_ANALOG_CLASSIC;
+    return kPadAnalogNames[mode];
+}
+
+static int ParsePadAnalogMode(const char* name)
+{
+    if (name == NULL) return PAD_ANALOG_CLASSIC;
+    if (name[0] >= '0' && name[0] <= '9') {
+        const int n = atoi(name);
+        return (n >= 0 && n < PAD_ANALOG_MODE_COUNT) ? n : PAD_ANALOG_CLASSIC;
+    }
+    for (int i = 0; i < PAD_ANALOG_MODE_COUNT; i++) {
+        if (_stricmp(name, kPadAnalogNames[i]) == 0) return i;
+    }
+    return PAD_ANALOG_CLASSIC;
+}
+
+static int ClampVolume(int v)
+{
+    if (v < 0) return 0;
+    if (v > AUDIO_VOLUME_MAX) return AUDIO_VOLUME_MAX;
+    return v;
+}
+
 static const char* const kGameModeNames[] = { "OG", "DC", "SATURN", "DS" };
 static const int kGameModeCount =
     (int)(sizeof(kGameModeNames) / sizeof(kGameModeNames[0]));
@@ -433,6 +476,19 @@ void ConfigFile_EnsureExists(void)
         "; Mode=DC (except TRAINING), so it only matters for Mode=OG.\n"
         "WesternDifficulty=%d\n"
         "\n"
+        "[Sound]\n"
+        "; 1 = play the Director's Cut - Dual Shock Ver. soundtrack, in any Mode.\n"
+        "; The asset migrator's Director's Cut tab renders it from that disc into\n"
+        "; <tree>/Sound/DUALSHOCK; a track it does not have plays as usual.\n"
+        "DualShockMusic=0\n"
+        "; 1 = play the Dual Shock Ver.'s re-scored FMVs (<tree>/Movie/DUALSHOCK).\n"
+        "DualShockMovies=0\n"
+        "; 1 = mix everything down to mono, the PS1 options screen's MONAURAL.\n"
+        "Mono=0\n"
+        "; Music and sound-effect volume, 0 (silent) to 10 (as the game sets it).\n"
+        "BgmVolume=10\n"
+        "SeVolume=10\n"
+        "\n"
         "[Textures]\n"
         "; 1 = use the high-resolution replacements in the HD/ folder beside\n"
         "; USA/: a file HD/<hash>.webp is drawn in place of the texture whose\n"
@@ -456,7 +512,13 @@ void ConfigFile_EnsureExists(void)
         "[Input]\n"
         "; 32 keyboard virtual-key codes, then 128 bytes of pad bindings, as hex.\n"
         "KeyDef=%s\n"
-        "SideDef=%s\n",
+        "SideDef=%s\n"
+        "; How the left stick moves the player. CLASSIC = a direction past a\n"
+        "; third of the travel, DUALSHOCK = the Dual Shock Ver.'s own thresholds\n"
+        "; (turning past 3/8 of the travel, walking past 5/8), OFF = d-pad only.\n"
+        "AnalogStick=CLASSIC\n"
+        "; 1 = vibrate the gamepad as the Dual Shock Ver. does (XInput / SDL pads).\n"
+        "Vibration=0\n",
         g_bFullScreen ? 1 : 0,
         (unsigned)g_dwScreenWidth, (unsigned)g_dwScreenHeight,
         (unsigned)g_dwBitDepth, g_bVSync ? 1 : 0,
@@ -577,6 +639,20 @@ BOOL ConfigFile_Load(void)
     g_bSaturnBattleGame = ReadInt(path, "Game", "BattleGame", 0) != 0;
     // Western difficulty for the PC release and the DC (not TRAINING); the USA Saturn forces it.
     g_bWesternDifficultyOption = ReadInt(path, "Game", "WesternDifficulty", 0) != 0;
+    // Port-added: the Dual Shock Ver. features and the audio mix (Globals.h).
+    g_bDualShockMusic  = ReadInt(path, "Sound", "DualShockMusic", 0) != 0;
+    g_bDualShockMovies = ReadInt(path, "Sound", "DualShockMovies", 0) != 0;
+    g_bAudioMono       = ReadInt(path, "Sound", "Mono", 0) != 0;
+    g_iBgmVolume       = ClampVolume(ReadInt(path, "Sound", "BgmVolume", AUDIO_VOLUME_MAX));
+    g_iSeVolume        = ClampVolume(ReadInt(path, "Sound", "SeVolume", AUDIO_VOLUME_MAX));
+    {
+        char analog[16];
+        g_iPadAnalogMode = ReadValue(path, "Input", "AnalogStick", analog, sizeof(analog))
+                               ? ParsePadAnalogMode(analog) : PAD_ANALOG_CLASSIC;
+    }
+    g_bVibration       = ReadInt(path, "Input", "Vibration", 0) != 0;
+    SetAssetDualShock(g_bDualShockMusic ? 1 : 0, g_bDualShockMovies ? 1 : 0);
+
     // Port-added: high-resolution texture replacement and the dump that feeds
     // it (system/HdTextures.h).
     HdTextures_Configure(ReadInt(path, "Textures", "HdTextures", 1) != 0,
@@ -596,7 +672,9 @@ BOOL ConfigFile_Load(void)
 }
 
 // ---------------------------------------------------------------------------
-static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
+// what: 0 = the keys the game owns, 1 = those and every options-menu key,
+// 2 = those and only the sound / pad keys (kFirstSoundKey on).
+static void SaveKeys(int what, int gameMode, int regionJpn)
 {
     const char* path = ConfigFile_Find();
 
@@ -646,7 +724,7 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
 
     // Static: this runs on a game task's stack when the options menu saves.
     static char padHex[32 * 4 * 2 + 1];
-    if (gameSettings) {
+    if (what != 0) {
         char game[kGameKeyCount][16];
         snprintf(game[0], sizeof(game[0]), "%s", regionJpn ? "JPN" : "USA");
         snprintf(game[1], sizeof(game[1]), "%s", GameModeName(gameMode));
@@ -657,14 +735,21 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
         snprintf(game[6], sizeof(game[6]), "%d", g_bWesternDifficultyOption ? 1 : 0);
         snprintf(game[7], sizeof(game[7]), "%d",
                  s_hdTexturesPending >= 0 ? s_hdTexturesPending : (HdTextures_ReplaceEnabled() ? 1 : 0));
-        for (int i = 0; i < kGameKeyCount; ++i) {
+        snprintf(game[8], sizeof(game[8]), "%d", g_bDualShockMusic ? 1 : 0);
+        snprintf(game[9], sizeof(game[9]), "%d", g_bDualShockMovies ? 1 : 0);
+        snprintf(game[10], sizeof(game[10]), "%d", g_bAudioMono ? 1 : 0);
+        snprintf(game[11], sizeof(game[11]), "%d", g_iBgmVolume);
+        snprintf(game[12], sizeof(game[12]), "%d", g_iSeVolume);
+        snprintf(game[13], sizeof(game[13]), "%s", PadAnalogModeName(g_iPadAnalogMode));
+        snprintf(game[14], sizeof(game[14]), "%d", g_bVibration ? 1 : 0);
+        for (int i = (what == 2) ? kFirstSoundKey : 0; i < kGameKeyCount; ++i) {
             SetValue(kGameKeys[i].section, kGameKeys[i].key, game[i], lines, &count);
         }
         // The gamepad layout: g_JoyRemapTbl[1], 32 little-endian dwords. A key
         // of its own - SideDef above is the 1997 installer's blob, which the
         // game reads and writes back but never applies to the live table.
         HexEncode((const BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]), padHex);
-        SetValue("Input", "PadDef", padHex, lines, &count);
+        if (what == 1) SetValue("Input", "PadDef", padHex, lines, &count);
     }
 
     f = fopen(path, "w");
@@ -684,12 +769,17 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
 
 void ConfigFile_Save(void)
 {
-    SaveKeys(FALSE, 0, 0);
+    SaveKeys(0, 0, 0);
 }
 
 void ConfigFile_SaveGameSettings(int gameMode, int regionJpn)
 {
-    SaveKeys(TRUE, gameMode, regionJpn);
+    SaveKeys(1, gameMode, regionJpn);
+}
+
+void ConfigFile_SaveSoundSettings(void)
+{
+    SaveKeys(2, 0, 0);
 }
 
 void ConfigFile_SetHdTextures(int enabled)

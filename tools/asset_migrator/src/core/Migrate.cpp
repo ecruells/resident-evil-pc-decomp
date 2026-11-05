@@ -432,7 +432,142 @@ bool migrateDcAssets(const DcMigrationOptions& opts, const Progress& progress,
         }
     }
 
-    if (opts.convertMovies) {
+    // The Dual Shock re-release's additions, into every base tree there is.
+    const bool dualShock = isDualShockDisc(img);
+    {
+        // The marker says the overlay's rooms are the Dual Shock build's,
+        // whose SCD opcodes 0x4F-0x52 are its vibration commands. A later run
+        // from the plain Director's Cut must drop it again.
+        const std::string marker = joinPath(overlay, dualShockMarkerName());
+        if (dualShock) {
+            const std::string text =
+                "; Written by the asset migrator: this DC/ overlay was built from\n"
+                "; the Director's Cut - Dual Shock Ver. disc (SLUS_007.47). Its rooms\n"
+                "; use SCD opcodes 0x4F-0x52 for vibration.\n";
+            writeFile(marker, std::vector<uint8_t>(text.begin(), text.end()));
+        } else {
+            fs::remove(marker, ec);
+        }
+    }
+    std::vector<std::pair<std::string, AssetVersion>> dsTrees;
+    if (dualShock) {
+        progress.info("Dual Shock Ver. disc: its soundtrack, movies and warning "
+                      "screen go into the base tree(s)");
+        for (AssetVersion v : {AssetVersion::USA, AssetVersion::JPN}) {
+            const std::string t = joinPath(opts.targetRoot, versionName(v));
+            if (isDirectory(t)) dsTrees.push_back({t, v});
+        }
+        if (dsTrees.empty())
+            progress.info("  no USA/ or JPN/ tree in the target: the Dual Shock "
+                          "additions are skipped (migrate the PC assets first)");
+    }
+
+    if (dualShock && opts.dualShockWarning && !dsTrees.empty()) {
+        progress.info("Dual Shock warning screen: DATA/GWARNIN1.TIM -> Data");
+        const DiscEntry* e = img.findInFolder("DATA", "GWARNIN1.TIM");
+        std::vector<uint8_t> data;
+        if (e == nullptr || !img.readFile(*e, &data)) {
+            progress.info("  cannot read DATA/GWARNIN1.TIM, skipped");
+        } else {
+            for (const auto& t : dsTrees) {
+                const std::string dir = childDir(t.first, "Data");
+                makeDirs(dir);
+                const std::string out = joinPath(dir, "GWARNIN1.TIM");
+                if (!writeFile(out, data)) {
+                    if (error) *error = "cannot write " + out;
+                    cleanup();
+                    return false;
+                }
+            }
+        }
+    }
+
+    if (dualShock && opts.dualShockMusic && !dsTrees.empty()) {
+        progress.info(std::string("Dual Shock BGM: rendering the SEP sequences -> "
+                                  "Sound/DUALSHOCK (") +
+                      (opts.dualShockMusicFormat == AudioFormat::Ogg ? "Ogg Vorbis" : "WAV") +
+                      ")");
+        // Rendered once, then copied: the two trees name the BGM the same.
+        const std::string first =
+            joinPath(childDir(dsTrees[0].first, "Sound"), "DUALSHOCK");
+        int written = 0;
+        if (!migrateDualShockBgm(img, first, opts.dualShockMusicFormat,
+                                 opts.dualShockOggQuality, opts.ffmpegPath,
+                                 progress, error, &written)) {
+            cleanup();
+            return false;
+        }
+        for (size_t i = 1; i < dsTrees.size(); ++i) {
+            const std::string dst =
+                joinPath(childDir(dsTrees[i].first, "Sound"), "DUALSHOCK");
+            makeDirs(dst);
+            fs::copy(first, dst,
+                     fs::copy_options::overwrite_existing | fs::copy_options::recursive, ec);
+            if (ec) {
+                if (error) *error = "cannot copy " + first + " to " + dst + ": " + ec.message();
+                cleanup();
+                return false;
+            }
+        }
+        progress.info("  " + std::to_string(written) +
+                      " BGM channel(s); set [Sound] DualShockMusic=1 (OPTIONS > "
+                      "AUDIO) to play them");
+    }
+
+    if (dualShock && opts.dualShockMovies && !dsTrees.empty()) {
+        if (!img.isRaw())
+            progress.info("warning: 2048-byte image; the movie audio will be "
+                          "degraded, use a raw .bin/.cue");
+        progress.info("Dual Shock movies: ZMOVIE/*.STR -> Movie/DUALSHOCK");
+        size_t converted = 0;
+        for (const auto& e : img.entries()) {
+            if (e.directory) continue;
+            if (extensionOf(e.path) != ".str") continue;
+            if (toUpper(e.path).find("ZMOVIE") == std::string::npos) continue;
+            if (e.size == 0 || e.size % 2048 != 0) continue;
+            const std::string ps1Stem = fs::path(e.path).stem().string();
+            // STFR is the one staff roll the Dual Shock plays for both
+            // characters, with the credits drawn over it from STAFFDS.STF;
+            // the PC FMV table has no slot for it.
+            if (toUpper(ps1Stem) == "STFR") {
+                progress.info("  STFR: the Dual Shock staff roll has no PC "
+                              "counterpart, skipped");
+                continue;
+            }
+            if (progress.isCancelled()) {
+                if (error) *error = "cancelled";
+                cleanup();
+                return false;
+            }
+            const std::string firstDir =
+                joinPath(childDir(dsTrees[0].first, "Movie"), "DUALSHOCK");
+            makeDirs(firstDir);
+            const std::string firstStem = pcMovieStem(ps1Stem, dsTrees[0].second);
+            if (!convertStrMovie(img, e, firstDir, opts.ffmpegPath, progress, error,
+                                 firstStem)) {
+                cleanup();
+                return false;
+            }
+            for (size_t i = 1; i < dsTrees.size(); ++i) {
+                const std::string dir =
+                    joinPath(childDir(dsTrees[i].first, "Movie"), "DUALSHOCK");
+                makeDirs(dir);
+                fs::copy_file(joinPath(firstDir, firstStem + ".mp4"),
+                              joinPath(dir, pcMovieStem(ps1Stem, dsTrees[i].second) + ".mp4"),
+                              fs::copy_options::overwrite_existing, ec);
+            }
+            ++converted;
+        }
+        progress.info("  " + std::to_string(converted) +
+                      " movie(s); set [Sound] DualShockMovies=1 (OPTIONS > AUDIO) "
+                      "to play them");
+    }
+
+    if (opts.convertMovies && dualShock) {
+        progress.info("movies: the Dual Shock disc only has its re-scored movies, "
+                      "which go to Movie/DUALSHOCK (option \"Dual Shock movies\"); "
+                      "DC/Movie is left as it is");
+    } else if (opts.convertMovies) {
         progress.info("movies: STR -> MP4");
         const std::string movieOut = joinPath(overlay, "Movie");
         makeDirs(movieOut);
@@ -483,6 +618,14 @@ bool migrateDcAssets(const DcMigrationOptions& opts, const Progress& progress,
                       "config.ini");
     progress.info("done: " + overlay);
     return true;
+}
+
+bool isDualShockDisc(const DiscImage& img) {
+    if (img.findInFolder("DATA", "GWARNIN1.TIM") != nullptr) return true;
+    for (const auto& e : img.entries())
+        if (!e.directory && toUpper("/" + e.path).find("/ZMOVIE/") != std::string::npos)
+            return true;
+    return false;
 }
 
 }  // namespace re1

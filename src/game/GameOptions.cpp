@@ -20,6 +20,7 @@
 #include "SFXIds.h"
 #include "saturn/SaturnBattle.h"
 #include "TitleMenuFont.h"
+#include "Vibration.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -76,6 +77,7 @@ enum {
     PAGE_ROOT = 0,
     PAGE_DISPLAY,
     PAGE_INPUT,
+    PAGE_AUDIO,
     PAGE_GAME,
     PAGE_BONUS,
     PAGE_COUNT
@@ -138,9 +140,13 @@ static const OptFunction kFunctions[] = {
     { "OPTIONS",   0x0900 },
 };
 #define FUNCTION_COUNT ((int)(sizeof(kFunctions) / sizeof(kFunctions[0])))
-#define INPUT_ROW_RESET_KEYS  (FUNCTION_COUNT)
-#define INPUT_ROW_RESET_PAD   (FUNCTION_COUNT + 1)
-#define INPUT_ROW_BACK        (FUNCTION_COUNT + 2)
+// Port-added, the Dual Shock Ver.'s pad settings, then the resets and BACK.
+#define INPUT_ROW_ANALOG      (FUNCTION_COUNT)
+#define INPUT_ROW_VIBRATION   (FUNCTION_COUNT + 1)
+#define INPUT_ROW_RESET_KEYS  (FUNCTION_COUNT + 2)
+#define INPUT_ROW_RESET_PAD   (FUNCTION_COUNT + 3)
+#define INPUT_ROW_BACK        (FUNCTION_COUNT + 4)
+#define INPUT_TAIL_ROWS       5
 
 // The shipped keyboard layout (g_keyBindingData's initialiser, 0x004d4730).
 static const unsigned char kDefaultKeys[32] = {
@@ -397,7 +403,27 @@ static void opt_draw_rows(int cursor, int width)
         }
     }
     if (cursor >= 0 && cursor < s_rowCount && s_rows[cursor].help != NULL) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "%s", s_rows[cursor].help);
+        // The 8x8 text is 36 cells wide inside the 288 px panel: wrap the help
+        // on word boundaries, the last line sitting on OPT_HELP_Y.
+        const char* help = s_rows[cursor].help;
+        char lines[4][40];
+        int n = 0;
+        while (*help != '\0' && n < 4) {
+            int len = (int)strlen(help);
+            if (len > 36) {
+                len = 36;
+                while (len > 0 && help[len] != ' ') len--;
+                if (len == 0) len = 36;
+            }
+            memcpy(lines[n], help, len);
+            lines[n][len] = '\0';
+            n++;
+            help += len;
+            while (*help == ' ') help++;
+        }
+        for (int i = 0; i < n; i++) {
+            opt_text(OPT_ROW_X, OPT_HELP_Y - (n - 1 - i) * 10, COL_HELP, "%s", lines[i]);
+        }
     }
 }
 
@@ -429,6 +455,7 @@ static void page_root(unsigned int nav)
     s_rowCount = 0;
     opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC");
     opt_row("INPUT",   "KEYBOARD AND GAMEPAD CONTROLS");
+    opt_row("AUDIO",   "OUTPUT, VOLUMES, DUAL SHOCK MUSIC");
     opt_row("GAME",    "GAME MODE, REGION AND RULES");
     opt_row("BONUS",   "OUTFITS AND BONUS WEAPONS");
     opt_row("EXIT GAME", "QUIT TO THE DESKTOP");
@@ -466,10 +493,10 @@ static void page_root(unsigned int nav)
         s_done = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (nav & NAV_CONFIRM) {
-        if (*cursor == 4) {
+        if (*cursor == 5) {
             s_confirmQuit = 1;          // 1 = NO selected, 2 = YES selected
             opt_sfx(SFX_TITLE_TYPE02);
-        } else if (*cursor == 5) {
+        } else if (*cursor == 6) {
             s_done = 1;
             opt_sfx(SFX_TITLE_CANCEL);
         } else {
@@ -482,7 +509,7 @@ static void page_root(unsigned int nav)
     if (s_quitting) {
         opt_text(OPT_ROW_X, OPT_HELP_Y - 14, COL_GOOD, "CLOSING...");
     } else if (s_confirmQuit) {
-        const int y = OPT_ROW_Y + 6 * OPT_ROW_PITCH + 8;
+        const int y = OPT_ROW_Y + 7 * OPT_ROW_PITCH + 8;
         opt_rect(OPT_ROW_X - 4, y - 4, 288 + 8, 40, 0x30, 40);
         opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "EXIT TO THE DESKTOP?");
         opt_text(OPT_ROW_X + 8,   y + 16, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
@@ -547,6 +574,7 @@ static void page_root_ingame(unsigned int nav)
     s_rowCount = 0;
     opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC");
     opt_row("INPUT",   "KEYBOARD AND GAMEPAD CONTROLS");
+    opt_row("AUDIO",   "OUTPUT, VOLUMES, DUAL SHOCK MUSIC");
     opt_row("BACK TO TITLE", "UNSAVED PROGRESS IS LOST");
     opt_row("BACK", "RETURN TO THE GAME");
 
@@ -575,14 +603,14 @@ static void page_root_ingame(unsigned int nav)
         s_done = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (nav & NAV_CONFIRM) {
-        if (*cursor == 2) {
+        if (*cursor == 3) {
             s_confirmQuit = 1;
             opt_sfx(SFX_TITLE_TYPE02);
-        } else if (*cursor == 3) {
+        } else if (*cursor == 4) {
             s_done = 1;
             opt_sfx(SFX_TITLE_CANCEL);
         } else {
-            opt_goto(PAGE_DISPLAY + *cursor);       // DISPLAY, INPUT
+            opt_goto(PAGE_DISPLAY + *cursor);       // DISPLAY, INPUT, AUDIO
         }
     }
 
@@ -590,7 +618,7 @@ static void page_root_ingame(unsigned int nav)
     opt_draw_rows(*cursor, 288);
     ingame_draw_session_info();
     if (s_confirmQuit) {
-        const int y = OPT_ROW_Y + 4 * OPT_ROW_PITCH + 8;
+        const int y = OPT_ROW_Y + 5 * OPT_ROW_PITCH + 8;
         opt_rect(OPT_ROW_X - 4, y - 4, 288 + 8, 40, 0x30, 40);
         opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "RETURN TO THE TITLE SCREEN?");
         opt_text(OPT_ROW_X + 8,   y + 16, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
@@ -873,12 +901,28 @@ static void page_input(unsigned int nav)
     const int capturing = (*cursor < FUNCTION_COUNT) ? input_capture(*cursor) : 0;
     if (capturing) nav = 0;
 
-    s_rowCount = FUNCTION_COUNT + 3;
+    s_rowCount = FUNCTION_COUNT + INPUT_TAIL_ROWS;
     if (!capturing) {
         opt_move_cursor(cursor, nav);
         if (*cursor < FUNCTION_COUNT && (nav & (NAV_LEFT | NAV_RIGHT))) {
             s_inputColumn = !s_inputColumn;
             opt_sfx(SFX_TITLE_TYPE01);
+        }
+        // The two pad settings change with left / right as well as select.
+        const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
+        if (*cursor == INPUT_ROW_ANALOG && (step != 0 || (nav & NAV_CONFIRM))) {
+            const int d = step != 0 ? step : 1;
+            g_iPadAnalogMode = (g_iPadAnalogMode + PAD_ANALOG_MODE_COUNT + d) % PAD_ANALOG_MODE_COUNT;
+            opt_sfx(SFX_TITLE_TYPE01);
+            nav &= ~NAV_CONFIRM;
+        }
+        if (*cursor == INPUT_ROW_VIBRATION && (step != 0 || (nav & NAV_CONFIRM))) {
+            g_bVibration = !g_bVibration;
+            opt_sfx(SFX_TITLE_TYPE01);
+            // The Dual Shock's options screen shakes the pad when it is
+            // switched on (0x8003b39c).
+            if (g_bVibration) Vib_OptionFeedback();
+            nav &= ~NAV_CONFIRM;
         }
         if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
         if (nav & NAV_CONFIRM) {
@@ -916,7 +960,7 @@ static void page_input(unsigned int nav)
     const int keyX = 112;
     const int padX = 216;
     const int pitch = 12;
-    const int top = 44;
+    const int top = 40;
     opt_text(keyX, 30, s_inputColumn == 0 ? COL_SELECTED : COL_NORMAL, "KEYBOARD");
     opt_text(padX, 30, s_inputColumn == 1 ? COL_SELECTED : COL_NORMAL, "GAMEPAD");
 
@@ -940,23 +984,138 @@ static void page_input(unsigned int nav)
         }
     }
 
-    static const char* const kTail[3] = { "RESET KEYBOARD", "RESET GAMEPAD", "BACK" };
-    for (int i = 0; i < 3; i++) {
+    static const char* const kTail[INPUT_TAIL_ROWS] = {
+        "ANALOG STICK", "VIBRATION", "RESET KEYBOARD", "RESET GAMEPAD", "BACK"
+    };
+    static const char* const kAnalogName[PAD_ANALOG_MODE_COUNT] = {
+        "CLASSIC", "DUAL SHOCK", "OFF"
+    };
+    for (int i = 0; i < INPUT_TAIL_ROWS; i++) {
         const int row = FUNCTION_COUNT + i;
-        const int y = top + row * pitch + 6;
-        if (row == *cursor) opt_rect(OPT_ROW_X - 4, y - 2, 15 * 8 + 8, 12, 0x30, 50);
-        opt_text(OPT_ROW_X, y, row == *cursor ? COL_SELECTED : COL_NORMAL, "%s", kTail[i]);
+        const int y = top + row * pitch + 4;
+        const int here = (row == *cursor);
+        const char* value = NULL;
+        if (row == INPUT_ROW_ANALOG) value = kAnalogName[g_iPadAnalogMode % PAD_ANALOG_MODE_COUNT];
+        if (row == INPUT_ROW_VIBRATION) value = g_bVibration ? "ON" : "OFF";
+        if (here) opt_rect(OPT_ROW_X - 4, y - 2, value ? 288 + 8 : 15 * 8 + 8, 12, 0x30, 50);
+        opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "%s", kTail[i]);
+        if (value != NULL) {
+            opt_text(padX, y, here ? COL_SELECTED : COL_NORMAL, here ? "< %s >" : "  %s", value);
+        }
     }
 
     if (s_capture != 0) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "ESC CANCELS");
     } else if (*cursor < FUNCTION_COUNT) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "LEFT/RIGHT: COLUMN   SELECT: REBIND");
+    } else if (*cursor == INPUT_ROW_ANALOG) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP,
+                 g_iPadAnalogMode == PAD_ANALOG_DUALSHOCK ? "TURN PAST 3/8, WALK PAST 5/8 OF THE STICK"
+                 : g_iPadAnalogMode == PAD_ANALOG_OFF     ? "THE STICK IS IGNORED: D-PAD ONLY"
+                                                          : "A DIRECTION PAST A THIRD OF THE STICK");
+    } else if (*cursor == INPUT_ROW_VIBRATION) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RUMBLE AS THE DUAL SHOCK VER. (XINPUT PADS)");
     } else if (*cursor == INPUT_ROW_RESET_KEYS) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT KEYS");
     } else if (*cursor == INPUT_ROW_RESET_PAD) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT GAMEPAD LAYOUT");
     }
+}
+
+// ---------------------------------------------------------------------------
+// AUDIO (port-added: the Director's Cut - Dual Shock Ver. options screen's
+// STEREO / MONAURAL, the music and sound volumes, and the Dual Shock Ver.'s
+// soundtrack and movies, which the asset migrator imports from that disc)
+// ---------------------------------------------------------------------------
+static int dualshock_music_available(void)
+{
+    return AssetBaseHasFile(-1, "Sound/DUALSHOCK/AUDIO.TXT");
+}
+
+static int dualshock_movies_available(void)
+{
+    return AssetBaseHasFile(-1, "Movie/DUALSHOCK/CAPCOM.mp4");
+}
+
+static void audio_apply(void)
+{
+    Sound_ApplyMix();
+    SetAssetDualShock(g_bDualShockMusic ? 1 : 0, g_bDualShockMovies ? 1 : 0);
+}
+
+static void page_audio(unsigned int nav)
+{
+    char buf[16];
+    s_rowCount = 0;
+
+    OptRow* r = opt_row("OUTPUT", "MONO FOLDS THE MUSIC TO THE CENTRE");
+    opt_row_value(r, g_bAudioMono ? "MONO" : "STEREO", 1);
+
+    r = opt_row("MUSIC VOLUME", "THE ROOM MUSIC");
+    snprintf(buf, sizeof(buf), "%d", g_iBgmVolume);
+    opt_row_value(r, buf, 1);
+
+    r = opt_row("SOUND VOLUME", "EFFECTS AND VOICES");
+    snprintf(buf, sizeof(buf), "%d", g_iSeVolume);
+    opt_row_value(r, buf, 1);
+
+    const int music = dualshock_music_available();
+    r = opt_row("DUAL SHOCK MUSIC", music ? "THE DUAL SHOCK VER. SOUNDTRACK"
+                                          : "IMPORT THE DUAL SHOCK DISC (ASSET MIGRATOR, DC TAB)");
+    opt_row_value(r, g_bDualShockMusic ? "ON" : "OFF", 1);
+    r->enabled = music || g_bDualShockMusic;
+
+    const int movies = dualshock_movies_available();
+    r = opt_row("DUAL SHOCK MOVIES", movies ? "THE DUAL SHOCK VER. MOVIES, WITH ITS SCORE"
+                                            : "IMPORT THE DUAL SHOCK MOVIES (ASSET MIGRATOR)");
+    opt_row_value(r, g_bDualShockMovies ? "ON" : "OFF", 1);
+    r->enabled = movies || g_bDualShockMovies;
+
+    opt_row("BACK", "CHANGES APPLY AT ONCE");
+
+    int* cursor = &s_cursor[PAGE_AUDIO];
+    opt_move_cursor(cursor, nav);
+
+    const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
+    const int toggle = step != 0 || (nav & NAV_CONFIRM) != 0;
+    switch (*cursor) {
+    case 0:
+        if (toggle) { g_bAudioMono = !g_bAudioMono; audio_apply(); opt_sfx(SFX_TITLE_TYPE01); }
+        break;
+    case 1:
+    case 2:
+        if (step != 0) {
+            int* v = (*cursor == 1) ? &g_iBgmVolume : &g_iSeVolume;
+            const int nv = *v + step;
+            if (nv >= 0 && nv <= AUDIO_VOLUME_MAX) {
+                *v = nv;
+                audio_apply();
+                opt_sfx(SFX_TITLE_TYPE01);   // at the new SE level
+            }
+        }
+        break;
+    case 3:
+        if (toggle && (music || g_bDualShockMusic)) {
+            g_bDualShockMusic = !g_bDualShockMusic;
+            audio_apply();
+            opt_sfx(SFX_TITLE_TYPE01);
+        }
+        break;
+    case 4:
+        if (toggle && (movies || g_bDualShockMovies)) {
+            g_bDualShockMovies = !g_bDualShockMovies;
+            audio_apply();
+            opt_sfx(SFX_TITLE_TYPE01);
+        }
+        break;
+    case 5:
+        if (nav & NAV_CONFIRM) { opt_goto(PAGE_ROOT); return; }
+        break;
+    }
+    if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
+
+    opt_draw_frame("OPTIONS - AUDIO");
+    opt_draw_rows(*cursor, 288);
 }
 
 // ---------------------------------------------------------------------------
@@ -1425,6 +1584,7 @@ void game_options_state(void)
         switch (s_page) {
         case PAGE_DISPLAY: page_display(nav); break;
         case PAGE_INPUT:   page_input(nav);   break;
+        case PAGE_AUDIO:   page_audio(nav);   break;
         case PAGE_GAME:    page_game(nav);    break;
         case PAGE_BONUS:   page_bonus(nav);   break;
         default:           page_root(nav);    break;
@@ -1506,6 +1666,7 @@ void ingame_options_menu(void)
         switch (s_page) {
         case PAGE_DISPLAY: page_display(nav);       break;
         case PAGE_INPUT:   page_input(nav);         break;
+        case PAGE_AUDIO:   page_audio(nav);         break;
         default:           page_root_ingame(nav);   break;
         }
         Task_sleep(1);
@@ -1515,6 +1676,8 @@ void ingame_options_menu(void)
     // options_menu_exit), then the game is put back.
     opt_sfx_free();
     display_apply();
+    // Port-added: the AUDIO page and the pad rows; never [Game] Mode here.
+    ConfigFile_SaveSoundSettings();
     StMask(0, 3);
     set_fading(2, 0x800);
     g_main_state_flags = (g_main_state_flags & ~MSF_SCREEN_MODE_MASK) | MSF_SCREEN_STANDALONE;

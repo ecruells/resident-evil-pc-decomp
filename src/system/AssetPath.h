@@ -110,6 +110,13 @@ int          GetAssetVersion(void);
 void         SetAssetMode(const char* mode);
 // The active overlay's folder name, "" when none (OG).
 const char*  GetAssetModeName(void);
+// Port-added: the Director's Cut - Dual Shock Ver. soundtrack and re-scored
+// movies ([Sound] DualShockMusic / DualShockMovies). While `music` is set a
+// "Sound/<file>" path resolves to "<tree>/Sound/DUALSHOCK/<file>" when that
+// file exists, while `movies` is set "Movie/<file>" to
+// "<tree>/Movie/DUALSHOCK/<file>" - ahead of the mode overlay and the tree's
+// own file, so they play in every mode. A missing file resolves as before.
+void         SetAssetDualShock(int music, int movies);
 // 1 when "<base>/<mode>/<relPath>" exists, whatever overlay is active. Lets a
 // mode borrow another mode's content (the Battle Game in OG/DC) only after
 // checking that mode's folder was actually imported.

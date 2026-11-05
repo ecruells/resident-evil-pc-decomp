@@ -3,6 +3,7 @@
 #include "../marni/MarniSystem.h"
 #include "../marni/PSXTexture.h"
 #include "FileLoader.h"
+#include "Vibration.h"
 #include "SpriteRenderer.h"
 #include "dc/ItemDescriptions.h"
 #include "dc/EntityModels.h"    // the arrange wardrobe's two outfit flags
@@ -826,6 +827,9 @@ void LoadRoomRdt(void)
     // Port-only: the room file names the masks stored inside it for the HD
     // texture layer (RoomBackgroundWebp.h).
     room_hd_note_room(FILE_PATH);
+    // Port-added: whether this room's scripts are the Dual Shock Ver.'s, whose
+    // opcodes 0x4F-0x52 are vibration commands (Vibration.h).
+    Vib_NoteRoomFile(FILE_PATH);
 
     // 0x00477e2a-0x00477e46: Resolve camera pointers
     // Each camera has 2 relative pointer fields (mask_pointer, tim_mask_pointer)

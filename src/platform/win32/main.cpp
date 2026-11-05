@@ -702,6 +702,7 @@ int RunMessageLoop(void)
             // 0x00441d87: Get the message
             BOOL gotMsg = GetMessageA(&msg, NULL, 0, 0);
                 if (!gotMsg) {
+
                 // 0x00441da0: WM_QUIT received - cleanup and exit
                 DestroyAllSoundBanks();
                 CleanupAsyncTasks();

@@ -116,6 +116,15 @@ void plat_audio_probe_and_cache_volume(void);
 void plat_audio_restore_volume(void);
 
 // ---------------------------------------------------------------------------
+// Gamepad rumble (port-added, game/Vibration.h)
+//
+// The two motors of a Dual Shock: `small` the high-frequency one, `large` the
+// low-frequency one, each 0..255 (0 = off). Held until the next call. A pad
+// without motors, or a backend that cannot drive them (WinMM), ignores it.
+// ---------------------------------------------------------------------------
+void plat_pad_set_rumble(int small, int large);
+
+// ---------------------------------------------------------------------------
 // Task stacks
 //
 // Allocate `count` stacks of `stackSize` bytes, each preceded and followed by a

@@ -4,6 +4,7 @@
 
 #include "MarniInput.h"
 #include "MarniXInput.h"
+#include "PadAnalog.h"
 #include "../platform/platform.h"
 #include <cstdio>
 #include <cstring>
@@ -185,6 +186,12 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
         // 0x0042063c-0x00420685: Build directional flags from axes
         DWORD dirFlags = 0;
 
+        // Port-added: [Input] AnalogStick (PadAnalog.h). CLASSIC is the
+        // original's gate below; WinMM's 0..0xFFFF is the PS1 byte times 0x101.
+        if (g_iPadAnalogMode == PAD_ANALOG_DUALSHOCK) {
+            dirFlags |= PadAnalog_DualShockBits((int)(pJoy->info.dwXpos >> 8),
+                                                (int)(pJoy->info.dwYpos >> 8));
+        } else if (g_iPadAnalogMode != PAD_ANALOG_OFF) {
         // X axis: joystick right (>0xC000) or left (<0x3000)
         if (pJoy->info.dwXpos > 0xC000) dirFlags |= 8;   // RIGHT bit
         if (pJoy->info.dwXpos < 0x3000) dirFlags |= 4;   // LEFT bit
@@ -192,6 +199,7 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
         // Y axis: joystick down (>0xC000) or up (<0x3000)
         if (pJoy->info.dwYpos > 0xC000) dirFlags |= 2;   // DOWN bit
         if (pJoy->info.dwYpos < 0x3000) dirFlags |= 1;   // UP bit
+        }
 
         // 0x00420659-0x004206d5: POV hat to directional mapping
         // The POV hat is divided into 8 cardinal/diagonal zones:

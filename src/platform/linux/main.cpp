@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "Globals.h"
+#include "game/Vibration.h"
 #include "platform/platform.h"
 #include "system/AssetPath.h"
 #include "system/ConfigFile.h"
@@ -236,6 +237,7 @@ int main(int argc, char** argv)
                 else if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     g_bWindowFocused = FALSE;
                     PauseSounds();
+                    Vib_Reset();    // port-added: no motor left running unfocused
                 }
                 else if (e.window.event == SDL_WINDOWEVENT_CLOSE) running = 0;
                 else if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {

@@ -26,6 +26,10 @@ static UINT32                  g_BankLoopLength[81];
 static bool                    g_BankHeld[81];
 static bool                    g_BankLooping[81];      // queued buffer loops
 static UINT64                  g_BankBaseSamples[81];  // SamplesPlayed at submit
+// Port-added (the Dual Shock Ver. options screen's audio settings): which banks
+// hold music, so the BGM and SE volumes ([Sound] BgmVolume / SeVolume) can be
+// applied apart. SoundSystem marks the room BGM channels; everything else is SE.
+static bool                    g_BankIsBgm[81];
 
 // ============================================================================
 // SFX filename sub-tables
@@ -87,6 +91,54 @@ static float DsVolumeToAmplitude(int millibels)
     if (millibels <= -10000) return 0.0f;
     if (millibels >= 0)      return 1.0f;
     return powf(10.0f, (float)millibels / 2000.0f);
+}
+
+// Port-added: the bank's amplitude with the player's music / effects volume
+// on top (Sound_CategoryGain, 3 dB a step).
+static float BankAmplitude(int bank, int millibels)
+{
+    const int level = (bank >= 0 && bank < 81 && g_BankIsBgm[bank]) ? g_iBgmVolume : g_iSeVolume;
+    return DsVolumeToAmplitude(millibels) * Sound_CategoryGain(level);
+}
+
+// Port-added: [Sound] Mono. A stereo source (the PS1 / Dual Shock music
+// renders, the Saturn music) is folded to the centre; a mono one already plays
+// on both channels the same.
+static void ApplyOutputMatrix(IXAudio2SourceVoice* voice, int channels)
+{
+    if (voice == NULL || g_pMasterVoice == NULL || channels != 2) return;
+    static const float kStereo[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    static const float kMono[4]   = { 0.5f, 0.5f, 0.5f, 0.5f };
+    voice->SetOutputMatrix(g_pMasterVoice, 2, 2, g_bAudioMono ? kMono : kStereo);
+}
+
+float Sound_CategoryGain(int level)
+{
+    if (level >= AUDIO_VOLUME_MAX) return 1.0f;
+    if (level <= 0) return 0.0f;
+    return powf(10.0f, -(float)(AUDIO_VOLUME_MAX - level) * 3.0f / 20.0f);
+}
+
+void Sound_SetBankIsBgm(int bank, int isBgm)
+{
+    if (bank <= 0 || bank >= 81) return;
+    g_BankIsBgm[bank] = isBgm != 0;
+    if (g_pDirectSound != NULL && g_BankVoices[bank] != NULL) {
+        g_BankVoices[bank]->SetVolume(BankAmplitude(bank, g_pDirectSound->GetVol(bank)));
+    }
+}
+
+void Sound_ApplyMix(void)
+{
+    if (g_pDirectSound == NULL) return;
+    for (int bank = 1; bank < 81; bank++) {
+        IXAudio2SourceVoice* voice = g_BankVoices[bank];
+        if (voice == NULL) continue;
+        voice->SetVolume(BankAmplitude(bank, g_pDirectSound->GetVol(bank)));
+        XAUDIO2_VOICE_DETAILS d = {};
+        voice->GetVoiceDetails(&d);
+        ApplyOutputMatrix(voice, (int)d.InputChannels);
+    }
 }
 
 // ------------------------------------------------------------------------
@@ -236,6 +288,7 @@ void DirectSound::DestroySound(int bank)
         g_BankVoices[bank] = NULL;
     }
     g_BankHeld[bank] = false;
+    g_BankIsBgm[bank] = false;
 
     BANK_DSBUF(bank) = NULL;
 
@@ -357,7 +410,7 @@ void DirectSound::PlaySound(int bank, unsigned int slot)
                         BANK_STATUS(bank) = 0;
                         return;
                     }
-                    voice->SetVolume(DsVolumeToAmplitude(BANK_VOL(bank)));
+                    voice->SetVolume(BankAmplitude(bank, BANK_VOL(bank)));
                     BANK_STATUS(bank) = 1;
                     return;
                 }
@@ -417,7 +470,7 @@ void DirectSound::PlaySound(int bank, unsigned int slot)
         }
 
         // Apply current volume
-        voice->SetVolume(DsVolumeToAmplitude(BANK_VOL(bank)));
+        voice->SetVolume(BankAmplitude(bank, BANK_VOL(bank)));
 
         BANK_STATUS(bank) = 1;
         return;
@@ -464,7 +517,7 @@ void DirectSound::SetVol(int bank, int vol)
     if (buf == DS_STUB_BUF) {
         IXAudio2SourceVoice* voice = g_BankVoices[bank];
         if (voice != NULL) {
-            voice->SetVolume(DsVolumeToAmplitude(vol));
+            voice->SetVolume(BankAmplitude(bank, vol));
         }
         BANK_VOL(bank) = vol;
         return;
@@ -598,7 +651,9 @@ int DirectSound::CreateSound(const char* wavName)
             OutputDebugStringA(dbg);
             g_BankVoices[bank] = NULL;
         }
+        ApplyOutputMatrix(g_BankVoices[bank], channels);
     }
+    g_BankIsBgm[bank] = false;
 
     char* nameDest = BANK_NAME(bank);
     size_t nameLen = strlen(wavName);

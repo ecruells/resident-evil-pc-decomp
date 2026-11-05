@@ -74,6 +74,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include "../saturn/SaturnTick.h"   // the Saturn's Tick: GAME2's own Hunter body
 #include <cstdlib>
 #include <cstring>
@@ -1224,6 +1225,9 @@ static void hunter_atk_swing(void) // 0x00417480
             player_distance_z = hit;
             if (hit != 0 && g_playerEntity.isBeingAttackedFlag == 0) {
                 Snd_em(5);
+                // Port-added, Dual Shock Ver. STAGE3 0x80116684: the claw connects.
+                Vib_Small(7, 0);
+                Vib_Large(3, 250, 4);
                 g_playerEntity.isBeingAttackedFlag = 1;
                 *(unsigned int*)&g_playerEntity.animationId = 0x00640002;
                 ENTITY->action_state = 2;
@@ -1351,6 +1355,8 @@ static void hunter_pounce_bite(void) // 0x00417870
             JointApplyColorTint((JointStruct*)((char*)H_JOINTS + H_JOINT_SEL * 0x7C),
                                 0x30, 0x80820, (void*)0x606060);
             Snd_em(5);
+            // Port-added, Dual Shock Ver. STAGE3 0x801170ac: the pounce bite.
+            Vib_Small(8, 0);
             return;
         }
     }
@@ -1478,6 +1484,9 @@ static void hunter_dodge_swipe(void) // 0x00417ba0
                                                        rec->joint_idx * 0x7C),
                                         0x30, 0x80820, (void*)0x606060);
                     Snd_em(3);
+                    // Port-added, Dual Shock Ver. STAGE3 0x8011793c: the lunge.
+                    Vib_Small(7, 0);
+                    Vib_Large(3, 250, 4);
                     if (Flg_ck((int)g_ScenarioFlags, SCENARIO_FLAG_SECOND_PLAYTHROUGH) != 0) {
                         g_playerEntity.health = (short)(g_playerEntity.health - 0x14);
                         return;

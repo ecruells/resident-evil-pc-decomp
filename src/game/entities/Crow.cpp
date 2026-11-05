@@ -74,6 +74,7 @@
 // ============================================================================
 #include "EntityCommon.h"
 #include "../../Globals.h"
+#include "../Vibration.h"
 #include <cstdlib>
 
 extern void ResetJointTransforms(void);                            // 0x0048bad0
@@ -308,6 +309,9 @@ static void crow_anim_grab(void)
         ENTITY->blend_counter      = 3;
         ENTITY->action_state       = 1;
         CR_STRUGGLE                = 100;
+        // Port-added, Dual Shock Ver. STAGE1 0x8011ca24: the crow latches on.
+        Vib_Small(8, 0);
+        Vib_Large(10, 150, 4);
     } else if (st != 1) {
         if (st != 2) {
             return;
@@ -368,6 +372,10 @@ static void crow_anim_grab(void)
             (short)(g_playerEntity.health -
                     ((Flg_ck((int)g_ScenarioFlags, SCENARIO_FLAG_SECOND_PLAYTHROUGH) == 0) ? 3 : 4));
         Snd_em(3);
+        // Port-added, Dual Shock Ver. STAGE1 0x8011cd74: each peck.
+        Vib_Small(3, 0);
+        Vib_Large(15, 150, 4);
+        Vib_Small(3, 15);
     }
 }
 
@@ -1020,6 +1028,10 @@ static void crow_state_run(void)
                 crow_set_state(2, 0, 0, 0);
                 g_playerEntity.isBeingAttackedFlag = 1;
                 g_playerEntity.action_behavior     = 100;
+                // Port-added, Dual Shock Ver. STAGE1 0x80119858: the diving crow
+                // clips the player.
+                Vib_Small(5, 0);
+                Vib_Large(2, 200, 0);
                 return;
             }
         }

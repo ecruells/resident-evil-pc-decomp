@@ -5,6 +5,7 @@
 //
 // This file is one of the few places allowed to include <windows.h> directly.
 #include "../platform.h"
+#include "../../marni/MarniXInput.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -309,6 +310,14 @@ void plat_audio_probe_and_cache_volume(void)
 void plat_audio_restore_volume(void)
 {
     WaveOutVisitDevices(TRUE);
+}
+
+// ---------------------------------------------------------------------------
+// Gamepad rumble: XInput only - WinMM has no force feedback.
+// ---------------------------------------------------------------------------
+void plat_pad_set_rumble(int small, int large)
+{
+    MarniXInput::SetRumble(small, large);
 }
 
 // ---------------------------------------------------------------------------
