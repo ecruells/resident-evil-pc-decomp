@@ -21,6 +21,7 @@
 #include "saturn/SaturnBattle.h"
 #include "TitleMenuFont.h"
 #include "Vibration.h"
+#include "../marni/MarniXInput.h"     // MARNI_XI_BTN_LTRIGGER / RTRIGGER
 
 #include <cstdarg>
 #include <cstdio>
@@ -140,13 +141,21 @@ static const OptFunction kFunctions[] = {
     { "OPTIONS",   0x0900 },
 };
 #define FUNCTION_COUNT ((int)(sizeof(kFunctions) / sizeof(kFunctions[0])))
-// Port-added, the Dual Shock Ver.'s pad settings, then the resets and BACK.
-#define INPUT_ROW_ANALOG      (FUNCTION_COUNT)
-#define INPUT_ROW_VIBRATION   (FUNCTION_COUNT + 1)
-#define INPUT_ROW_RESET_KEYS  (FUNCTION_COUNT + 2)
-#define INPUT_ROW_RESET_PAD   (FUNCTION_COUNT + 3)
-#define INPUT_ROW_BACK        (FUNCTION_COUNT + 4)
-#define INPUT_TAIL_ROWS       5
+
+// The INPUT page is three tabs, switched with Q / E or LT / RT.
+enum { INPUT_TAB_GENERAL, INPUT_TAB_KEYBOARD, INPUT_TAB_GAMEPAD, INPUT_TAB_COUNT };
+// GENERAL: the Dual Shock Ver.'s pad settings (port-added) and BACK.
+#define INPUT_GEN_ANALOG      0
+#define INPUT_GEN_VIBRATION   1
+#define INPUT_GEN_BACK        2
+#define INPUT_GEN_ROWS        3
+// KEYBOARD / GAMEPAD: one row per function, then that device's reset and BACK.
+#define INPUT_BIND_RESET      (FUNCTION_COUNT)
+#define INPUT_BIND_BACK       (FUNCTION_COUNT + 1)
+#define INPUT_BIND_ROWS       (FUNCTION_COUNT + 2)
+#define INPUT_TOP             48      // first row, under the tab bar
+#define INPUT_TAB_Y           30
+#define INPUT_BIND_X          120     // binding column; 23 cells to the panel edge
 
 // The shipped keyboard layout (g_keyBindingData's initialiser, 0x004d4730).
 static const unsigned char kDefaultKeys[32] = {
@@ -173,7 +182,13 @@ static const unsigned char kBindableKeys[] = {
 };
 #define BINDABLE_KEY_COUNT ((int)sizeof(kBindableKeys))
 
-static int s_inputColumn = 0;         // 0 = keyboard, 1 = gamepad
+static int s_inputColumn = 0;         // the device being captured: 0 = keyboard, 1 = gamepad
+static int s_inputTab = INPUT_TAB_GENERAL;
+static int s_inputCursor[INPUT_TAB_COUNT];
+static unsigned int s_tabPrev = ~0u;  // Q / E / LT / RT held last frame (bit 0 = previous, 1 = next)
+static int s_padInUse = -1;           // the footer names the pad's buttons; -1 = not decided yet
+static unsigned int s_devPadPrev = ~0u;
+static int s_devKeyPrev = 1;
 static int s_capture = 0;             // 0 = off, 1 = waiting for release, 2 = waiting for a press
 static int s_captureTimer = 0;
 static int s_swallowInput = 0;        // ignore navigation until everything is released
@@ -370,20 +385,50 @@ static void opt_row_value(OptRow* r, const char* value, int arrows)
     r->arrows = arrows;
 }
 
-static void opt_draw_frame(const char* title)
+static void opt_draw_frame_hint(const char* title, const char* hint)
 {
     opt_text(OPT_TITLE_X, OPT_TITLE_Y, COL_TITLE, "%s", title);
     opt_rect(OPT_TITLE_X - 4, OPT_RULE_Y, 320 - 2 * (OPT_TITLE_X - 4), 1, 0x60, 60);
-    opt_text(OPT_ROW_X, OPT_HINT_Y, COL_DISABLED, "ENTER/ACTION:SELECT   ESC/CANCEL:BACK");
+    opt_text(OPT_ROW_X, OPT_HINT_Y, COL_DISABLED, "%s", hint);
+}
+
+static void opt_draw_frame(const char* title)
+{
+    opt_draw_frame_hint(title, "ENTER/ACTION:SELECT   ESC/CANCEL:BACK");
+}
+
+// Help text: the 8x8 text is 36 cells wide inside the 288 px panel, so it is
+// wrapped on word boundaries, the last line sitting on OPT_HELP_Y.
+static void opt_draw_help(const char* help)
+{
+    if (help == NULL) return;
+    char lines[4][40];
+    int n = 0;
+    while (*help != '\0' && n < 4) {
+        int len = (int)strlen(help);
+        if (len > 36) {
+            len = 36;
+            while (len > 0 && help[len] != ' ') len--;
+            if (len == 0) len = 36;
+        }
+        memcpy(lines[n], help, len);
+        lines[n][len] = '\0';
+        n++;
+        help += len;
+        while (*help == ' ') help++;
+    }
+    for (int i = 0; i < n; i++) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y - (n - 1 - i) * 10, COL_HELP, "%s", lines[i]);
+    }
 }
 
 // The generic page: label on the left, value right-aligned to `valueRight`,
-// a bar behind the row the cursor is on.
-static void opt_draw_rows(int cursor, int width)
+// a bar behind the row the cursor is on. The first row sits on `top`.
+static void opt_draw_rows_at(int cursor, int width, int top)
 {
     for (int i = 0; i < s_rowCount; i++) {
         const OptRow* r = &s_rows[i];
-        const int y = OPT_ROW_Y + i * OPT_ROW_PITCH;
+        const int y = top + i * OPT_ROW_PITCH;
         unsigned char colour = COL_NORMAL;
         if (!r->enabled) colour = (i == cursor) ? COL_DISABLED_SEL : COL_DISABLED;
         else if (i == cursor) colour = COL_SELECTED;
@@ -402,29 +447,14 @@ static void opt_draw_rows(int cursor, int width)
             }
         }
     }
-    if (cursor >= 0 && cursor < s_rowCount && s_rows[cursor].help != NULL) {
-        // The 8x8 text is 36 cells wide inside the 288 px panel: wrap the help
-        // on word boundaries, the last line sitting on OPT_HELP_Y.
-        const char* help = s_rows[cursor].help;
-        char lines[4][40];
-        int n = 0;
-        while (*help != '\0' && n < 4) {
-            int len = (int)strlen(help);
-            if (len > 36) {
-                len = 36;
-                while (len > 0 && help[len] != ' ') len--;
-                if (len == 0) len = 36;
-            }
-            memcpy(lines[n], help, len);
-            lines[n][len] = '\0';
-            n++;
-            help += len;
-            while (*help == ' ') help++;
-        }
-        for (int i = 0; i < n; i++) {
-            opt_text(OPT_ROW_X, OPT_HELP_Y - (n - 1 - i) * 10, COL_HELP, "%s", lines[i]);
-        }
+    if (cursor >= 0 && cursor < s_rowCount) {
+        opt_draw_help(s_rows[cursor].help);
     }
+}
+
+static void opt_draw_rows(int cursor, int width)
+{
+    opt_draw_rows_at(cursor, width, OPT_ROW_Y);
 }
 
 static void opt_move_cursor(int* cursor, unsigned int nav)
@@ -895,57 +925,141 @@ static int input_capture(int function)
     return 1;
 }
 
-static void page_input(unsigned int nav)
+// Which device the player is using, for the footer: the last one to see a new
+// press. A pad resting off-centre does not count, only a bit that just rose.
+static void input_track_device(void)
 {
-    int* cursor = &s_cursor[PAGE_INPUT];
-    const int capturing = (*cursor < FUNCTION_COUNT) ? input_capture(*cursor) : 0;
-    if (capturing) nav = 0;
+    const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
+    const int key = capture_any_key_down() != 0
+                 || (plat_key_state(VK_ESCAPE) & 0x8000) != 0;
+    if (s_padInUse < 0) s_padInUse = g_bPadConnected ? 1 : 0;
+    if ((pad & ~s_devPadPrev) != 0) s_padInUse = 1;
+    else if (key && !s_devKeyPrev)  s_padInUse = 0;
+    if (!g_bPadConnected) s_padInUse = 0;
+    s_devPadPrev = pad;
+    s_devKeyPrev = key;
+}
 
-    s_rowCount = FUNCTION_COUNT + INPUT_TAIL_ROWS;
+// Q / E or LT / RT this frame: -1 previous tab, +1 next, 0 none.
+static int input_tab_step(void)
+{
+    const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
+    unsigned int held = 0;
+    if ((plat_key_state('Q') & 0x8000) || (pad & MARNI_XI_BTN_LTRIGGER)) held |= 1;
+    if ((plat_key_state('E') & 0x8000) || (pad & MARNI_XI_BTN_RTRIGGER)) held |= 2;
+    const unsigned int pressed = held & ~s_tabPrev;
+    s_tabPrev = held;
+    if (pressed == 1) return -1;
+    if (pressed == 2) return 1;
+    return 0;
+}
+
+static void input_draw_tabs(void)
+{
+    static const char* const kTabName[INPUT_TAB_COUNT] = { "GENERAL", "KEYBOARD", "GAMEPAD" };
+    const int pad = s_padInUse > 0;
+    // The two switch buttons sit at the ends of the bar.
+    opt_text(OPT_ROW_X, INPUT_TAB_Y, COL_DISABLED, pad ? "LT" : "Q");
+    opt_text_right(OPT_ROW_X + 288 - (pad ? 2 : 1) * 8, INPUT_TAB_Y, COL_DISABLED, pad ? "RT" : "E");
+    for (int i = 0; i < INPUT_TAB_COUNT; i++) {
+        const int centre = 80 + i * 80;
+        const int len = (int)strlen(kTabName[i]);
+        const int here = (i == s_inputTab);
+        if (here) opt_rect(centre - 40, INPUT_TAB_Y - 2, 80, 12, 0x30, 50);
+        opt_text_centre(centre - len * 4, INPUT_TAB_Y, here ? COL_SELECTED : COL_NORMAL,
+                        "%s", kTabName[i]);
+    }
+}
+
+static void input_reset_pad(void)
+{
+    // An empty table is what InstallPadDefaultBindings fills in, with the
+    // layout that matches the connected pad's backend.
+    memset(g_JoyRemapTbl[1], 0, sizeof(g_JoyRemapTbl[1]));
+    InstallPadDefaultBindings();
+    if (g_JoyRemapTbl[1][0] == 0) {
+        memcpy(g_JoyRemapTbl[1], g_JoyRemapTblLegacyJoyDefault, sizeof(g_JoyRemapTbl[1]));
+        InstallPadDefaultBindings();
+    }
+}
+
+// GENERAL: the analog stick mode and vibration (both change with left / right
+// as well as select), and BACK.
+static void input_tab_general(unsigned int nav)
+{
+    static const char* const kAnalogName[PAD_ANALOG_MODE_COUNT] = {
+        "CLASSIC", "DUAL SHOCK", "OFF"
+    };
+    static const char* const kAnalogHelp[PAD_ANALOG_MODE_COUNT] = {
+        "A DIRECTION PAST A THIRD OF THE STICK",
+        "TURN PAST 3/8, WALK PAST 5/8 OF THE STICK",
+        "THE STICK IS IGNORED: D-PAD ONLY",
+    };
+    int* cursor = &s_inputCursor[INPUT_TAB_GENERAL];
+
+    s_rowCount = 0;
+    const int mode = g_iPadAnalogMode % PAD_ANALOG_MODE_COUNT;
+    opt_row_value(opt_row("ANALOG STICK", kAnalogHelp[mode]), kAnalogName[mode], 1);
+    opt_row_value(opt_row("VIBRATION", "RUMBLE AS THE DUAL SHOCK VER. (XINPUT PADS)"),
+                  g_bVibration ? "ON" : "OFF", 1);
+    opt_row("BACK", "RETURN TO THE OPTIONS MENU");
+
+    opt_move_cursor(cursor, nav);
+    const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
+    if (*cursor == INPUT_GEN_ANALOG && (step != 0 || (nav & NAV_CONFIRM))) {
+        const int d = step != 0 ? step : 1;
+        g_iPadAnalogMode = (g_iPadAnalogMode + PAD_ANALOG_MODE_COUNT + d) % PAD_ANALOG_MODE_COUNT;
+        opt_sfx(SFX_TITLE_TYPE01);
+        nav &= ~NAV_CONFIRM;
+    }
+    if (*cursor == INPUT_GEN_VIBRATION && (step != 0 || (nav & NAV_CONFIRM))) {
+        g_bVibration = !g_bVibration;
+        opt_sfx(SFX_TITLE_TYPE01);
+        // The Dual Shock's options screen shakes the pad when it is
+        // switched on (0x8003b39c).
+        if (g_bVibration) Vib_OptionFeedback();
+        nav &= ~NAV_CONFIRM;
+    }
+    if ((nav & NAV_CANCEL) || (*cursor == INPUT_GEN_BACK && (nav & NAV_CONFIRM))) {
+        opt_goto(PAGE_ROOT);
+        return;
+    }
+
+    // The values are rebuilt after the change so this frame shows it.
+    snprintf(s_rows[INPUT_GEN_ANALOG].value, sizeof(s_rows[0].value), "%s",
+             kAnalogName[g_iPadAnalogMode % PAD_ANALOG_MODE_COUNT]);
+    s_rows[INPUT_GEN_ANALOG].help = kAnalogHelp[g_iPadAnalogMode % PAD_ANALOG_MODE_COUNT];
+    snprintf(s_rows[INPUT_GEN_VIBRATION].value, sizeof(s_rows[0].value), "%s",
+             g_bVibration ? "ON" : "OFF");
+    opt_draw_rows_at(*cursor, 288, INPUT_TOP);
+}
+
+// KEYBOARD / GAMEPAD: the nine functions with every binding of this device,
+// then the device's reset and BACK.
+static void input_tab_bindings(unsigned int nav, int capturing)
+{
+    const int column = (s_inputTab == INPUT_TAB_GAMEPAD) ? 1 : 0;
+    int* cursor = &s_inputCursor[s_inputTab];
+    s_rowCount = INPUT_BIND_ROWS;
+
     if (!capturing) {
         opt_move_cursor(cursor, nav);
-        if (*cursor < FUNCTION_COUNT && (nav & (NAV_LEFT | NAV_RIGHT))) {
-            s_inputColumn = !s_inputColumn;
-            opt_sfx(SFX_TITLE_TYPE01);
-        }
-        // The two pad settings change with left / right as well as select.
-        const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
-        if (*cursor == INPUT_ROW_ANALOG && (step != 0 || (nav & NAV_CONFIRM))) {
-            const int d = step != 0 ? step : 1;
-            g_iPadAnalogMode = (g_iPadAnalogMode + PAD_ANALOG_MODE_COUNT + d) % PAD_ANALOG_MODE_COUNT;
-            opt_sfx(SFX_TITLE_TYPE01);
-            nav &= ~NAV_CONFIRM;
-        }
-        if (*cursor == INPUT_ROW_VIBRATION && (step != 0 || (nav & NAV_CONFIRM))) {
-            g_bVibration = !g_bVibration;
-            opt_sfx(SFX_TITLE_TYPE01);
-            // The Dual Shock's options screen shakes the pad when it is
-            // switched on (0x8003b39c).
-            if (g_bVibration) Vib_OptionFeedback();
-            nav &= ~NAV_CONFIRM;
-        }
         if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
         if (nav & NAV_CONFIRM) {
             if (*cursor < FUNCTION_COUNT) {
-                if (s_inputColumn == 0 || g_bPadConnected) {
+                if (column == 0 || g_bPadConnected) {
+                    s_inputColumn = column;
                     s_capture = 1;
                     opt_sfx(SFX_TITLE_TYPE02);
                 } else {
                     opt_sfx(SFX_TITLE_CANCEL);
                 }
-            } else if (*cursor == INPUT_ROW_RESET_KEYS) {
-                memcpy(g_keyBindingData, kDefaultKeys, sizeof(kDefaultKeys));
-                InitInputKeyBindings();
-                opt_sfx(SFX_TITLE_TYPE02);
-            } else if (*cursor == INPUT_ROW_RESET_PAD) {
-                // An empty table is what InstallPadDefaultBindings fills in,
-                // with the layout that matches the connected pad's backend.
-                memset(g_JoyRemapTbl[1], 0, sizeof(g_JoyRemapTbl[1]));
-                InstallPadDefaultBindings();
-                if (g_JoyRemapTbl[1][0] == 0) {
-                    memcpy(g_JoyRemapTbl[1], g_JoyRemapTblLegacyJoyDefault,
-                           sizeof(g_JoyRemapTbl[1]));
-                    InstallPadDefaultBindings();
+            } else if (*cursor == INPUT_BIND_RESET) {
+                if (column == 0) {
+                    memcpy(g_keyBindingData, kDefaultKeys, sizeof(kDefaultKeys));
+                    InitInputKeyBindings();
+                } else {
+                    input_reset_pad();
                 }
                 opt_sfx(SFX_TITLE_TYPE02);
             } else {
@@ -955,71 +1069,72 @@ static void page_input(unsigned int nav)
         }
     }
 
-    opt_draw_frame("OPTIONS - INPUT");
-
-    const int keyX = 112;
-    const int padX = 216;
-    const int pitch = 12;
-    const int top = 40;
-    opt_text(keyX, 30, s_inputColumn == 0 ? COL_SELECTED : COL_NORMAL, "KEYBOARD");
-    opt_text(padX, 30, s_inputColumn == 1 ? COL_SELECTED : COL_NORMAL, "GAMEPAD");
-
-    char list[14];
-    for (int i = 0; i < FUNCTION_COUNT; i++) {
-        const int y = top + i * pitch;
-        const int here = (i == *cursor);
-        opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "%s", kFunctions[i].label);
-        for (int col = 0; col < 2; col++) {
-            const int x = col == 0 ? keyX : padX;
-            const int active = here && col == s_inputColumn;
-            if (active) opt_rect(x - 4, y - 2, 13 * 8, 12, 0x30, 50);
-            if (active && s_capture != 0) {
-                opt_text(x, y, COL_GOOD, col == 0 ? "PRESS A KEY" : "PRESS BUTTON");
-            } else if (col == 1 && !g_bPadConnected) {
-                opt_text(x, y, COL_DISABLED, "NO GAMEPAD");
-            } else {
-                binding_list(i, col, list, sizeof(list));
-                opt_text(x, y, active ? COL_SELECTED : COL_NORMAL, "%s", list);
-            }
-        }
-    }
-
-    static const char* const kTail[INPUT_TAIL_ROWS] = {
-        "ANALOG STICK", "VIBRATION", "RESET KEYBOARD", "RESET GAMEPAD", "BACK"
-    };
-    static const char* const kAnalogName[PAD_ANALOG_MODE_COUNT] = {
-        "CLASSIC", "DUAL SHOCK", "OFF"
-    };
-    for (int i = 0; i < INPUT_TAIL_ROWS; i++) {
-        const int row = FUNCTION_COUNT + i;
-        const int y = top + row * pitch + 4;
+    char list[24];
+    for (int row = 0; row < INPUT_BIND_ROWS; row++) {
+        // A small gap sets the reset and BACK apart from the functions.
+        const int y = INPUT_TOP + row * OPT_ROW_PITCH + (row >= FUNCTION_COUNT ? 4 : 0);
         const int here = (row == *cursor);
-        const char* value = NULL;
-        if (row == INPUT_ROW_ANALOG) value = kAnalogName[g_iPadAnalogMode % PAD_ANALOG_MODE_COUNT];
-        if (row == INPUT_ROW_VIBRATION) value = g_bVibration ? "ON" : "OFF";
-        if (here) opt_rect(OPT_ROW_X - 4, y - 2, value ? 288 + 8 : 15 * 8 + 8, 12, 0x30, 50);
-        opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "%s", kTail[i]);
-        if (value != NULL) {
-            opt_text(padX, y, here ? COL_SELECTED : COL_NORMAL, here ? "< %s >" : "  %s", value);
+        const unsigned char colour = here ? COL_SELECTED : COL_NORMAL;
+        if (here) opt_rect(OPT_ROW_X - 4, y - 2, 288 + 8, 12, 0x30, 50);
+        if (row == INPUT_BIND_RESET) {
+            opt_text(OPT_ROW_X, y, colour, column == 0 ? "RESET KEYBOARD" : "RESET GAMEPAD");
+            continue;
+        }
+        if (row == INPUT_BIND_BACK) {
+            opt_text(OPT_ROW_X, y, colour, "BACK");
+            continue;
+        }
+        opt_text(OPT_ROW_X, y, colour, "%s", kFunctions[row].label);
+        if (here && s_capture != 0) {
+            opt_text(INPUT_BIND_X, y, COL_GOOD, column == 0 ? "PRESS A KEY" : "PRESS A BUTTON");
+        } else if (column == 1 && !g_bPadConnected) {
+            opt_text(INPUT_BIND_X, y, COL_DISABLED, "NO GAMEPAD");
+        } else {
+            binding_list(row, column, list, sizeof(list));
+            opt_text(INPUT_BIND_X, y, colour, "%s", list);
         }
     }
 
+    const char* help = NULL;
     if (s_capture != 0) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "ESC CANCELS");
+        help = column == 0 ? "PRESS THE NEW KEY. ESC CANCELS"
+                           : "PRESS THE NEW BUTTON. ESC CANCELS";
     } else if (*cursor < FUNCTION_COUNT) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "LEFT/RIGHT: COLUMN   SELECT: REBIND");
-    } else if (*cursor == INPUT_ROW_ANALOG) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP,
-                 g_iPadAnalogMode == PAD_ANALOG_DUALSHOCK ? "TURN PAST 3/8, WALK PAST 5/8 OF THE STICK"
-                 : g_iPadAnalogMode == PAD_ANALOG_OFF     ? "THE STICK IS IGNORED: D-PAD ONLY"
-                                                          : "A DIRECTION PAST A THIRD OF THE STICK");
-    } else if (*cursor == INPUT_ROW_VIBRATION) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RUMBLE AS THE DUAL SHOCK VER. (XINPUT PADS)");
-    } else if (*cursor == INPUT_ROW_RESET_KEYS) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT KEYS");
-    } else if (*cursor == INPUT_ROW_RESET_PAD) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT GAMEPAD LAYOUT");
+        help = (column == 1 && !g_bPadConnected) ? "CONNECT A GAMEPAD TO REBIND IT"
+                                                 : "SELECT TO REBIND THIS FUNCTION";
+    } else if (*cursor == INPUT_BIND_RESET) {
+        help = column == 0 ? "RESTORE THE DEFAULT KEYS" : "RESTORE THE DEFAULT GAMEPAD LAYOUT";
+    } else {
+        help = "RETURN TO THE OPTIONS MENU";
     }
+    opt_draw_help(help);
+}
+
+static void page_input(unsigned int nav)
+{
+    input_track_device();
+
+    const int bindTab = s_inputTab != INPUT_TAB_GENERAL;
+    const int capturing = (bindTab && s_inputCursor[s_inputTab] < FUNCTION_COUNT)
+                        ? input_capture(s_inputCursor[s_inputTab]) : 0;
+    // Tab buttons are read every frame so a button still held when a capture
+    // ends (LT bound as a function) does not also switch the tab.
+    const int tabStep = input_tab_step();
+    if (capturing) {
+        nav = 0;
+    } else if (tabStep != 0) {
+        s_inputTab = (s_inputTab + INPUT_TAB_COUNT + tabStep) % INPUT_TAB_COUNT;
+        opt_sfx(SFX_TITLE_TYPE01);
+        nav = 0;    // Q / E may also be a bound function
+    }
+
+    opt_draw_frame_hint("OPTIONS - INPUT",
+                        s_padInUse > 0 ? "LT/RT:TAB ACTION:SELECT CANCEL:BACK"
+                                       : "Q/E:TAB  ENTER:SELECT  ESC:BACK");
+    input_draw_tabs();
+
+    if (s_inputTab == INPUT_TAB_GENERAL) input_tab_general(nav);
+    else                                 input_tab_bindings(nav, capturing);
 }
 
 // ---------------------------------------------------------------------------
@@ -1569,6 +1684,9 @@ void game_options_state(void)
     s_previewDirty = 0;
     // Whatever was held to get here must be released before it counts.
     s_navPrev = ~0u;
+    s_tabPrev = ~0u;
+    s_devPadPrev = ~0u;
+    s_devKeyPrev = 1;
     s_navRepeat = 0;
     s_swallowInput = 1;
 
@@ -1650,6 +1768,9 @@ void ingame_options_menu(void)
     s_capture = 0;
     // The chord that opened the menu must be released before anything counts.
     s_navPrev = ~0u;
+    s_tabPrev = ~0u;
+    s_devPadPrev = ~0u;
+    s_devKeyPrev = 1;
     s_navRepeat = 0;
     s_swallowInput = 1;
 
