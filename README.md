@@ -490,6 +490,17 @@ Every rewritten function carries its original address as a comment, and every
 named global documents its original variable address, so any line in `src/`
 can be traced back to the Ghidra project.
 
+## Ports
+
+Ports of this decompilation to other platforms, maintained separately by their
+authors. Neither includes game data: each builds its disc from the player's own
+copy of the game.
+
+- [Resident Evil for Sega Dreamcast](https://github.com/andruxaster/resident-evil-dreamcast-port)
+  by andruxaster: Sega Dreamcast, GDI (GDEMU/Flycast) and CDI (CD-R) images.
+- [Resident Evil: Dreamcast Edition](https://github.com/BrianBGamblin/resident-evil-dreamcast-edition)
+  by Brian Gamblin: Sega Dreamcast, burned CD-R.
+
 ## License
 
 This project is licensed under the **GNU General Public License v3.0** — see
