@@ -110,6 +110,7 @@ int PASCAL WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     
     // --- DEV MODE: Try INI config before installation checks ---
     BOOL bDevMode = LoadIniConfiguration();
+    AssetPath_RequireTree();   // port-only: no game data, no game
     
     if (!bDevMode) {
         if (!hasCDROM) {

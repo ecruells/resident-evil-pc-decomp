@@ -116,6 +116,7 @@ int main(int argc, char** argv)
     // the Windows build, so settings travel between them.
     ConfigFile_EnsureExists();
     ConfigFile_Load();
+    AssetPath_RequireTree();   // no game data, no game
 
     const int width  = (int)g_dwScreenWidth;
     const int height = (int)g_dwScreenHeight;

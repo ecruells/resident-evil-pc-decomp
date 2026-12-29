@@ -315,6 +315,20 @@ int AssetBaseHasFile(int jpn, const char* relPath)
     return 1;
 }
 
+void AssetPath_RequireTree(void)
+{
+    if (AssetTreeIsPresent(s_tree)) return;
+    char msg[640];
+    snprintf(msg, sizeof(msg),
+             "The game data was not found.\n\n"
+             "Looked for a \"Data\" folder in:\n%s\n\n"
+             "Install the game data with the Resident Evil Decomp Launcher, or "
+             "set [Assets] Path in config.ini to the folder that holds the "
+             "BIO, USA or JPN folder.",
+             s_assetRoot);
+    plat_fatal(msg);
+}
+
 void SetAssetMode(const char* mode)
 {
     if (mode == NULL || mode[0] == '\0') {

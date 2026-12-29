@@ -806,6 +806,19 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
         SetAssetMode(loadOverlay);
     }
     unsigned int fileSize = LoadFile(FILE_PATH, g_loadDataDestPointer, 32);
+    // Port: the original trusts the result. A missing file (-1) put the EMD
+    // directory in front of the buffer, and the all-zero model it described
+    // crashed in CreateAnimObject on a NULL primitive list. There is nothing to
+    // fall back to, so name the file and stop. 0x14 = the directory's size.
+    if (fileSize == 0xFFFFFFFF || fileSize < 0x14) {
+        char resolved[260];
+        char msg[512];
+        snprintf(msg, sizeof(msg),
+                 "A model file is missing or damaged:\n\n%s\n\n"
+                 "The game data is incomplete. Please install it again.",
+                 ResolveAssetRoot(FILE_PATH, resolved, sizeof(resolved)));
+        plat_fatal(msg);
+    }
     // Port: the file's name for an HD skin (HdTextures.h), taken while the
     // overlay the load used is still set, so it names the tree it came from.
     char hdKey[128];

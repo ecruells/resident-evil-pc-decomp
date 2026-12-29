@@ -98,6 +98,11 @@ int          GetAssetTree(void);
 const char*  GetAssetTreeName(void);
 // 1 when "<base>/<tree>/Data" exists.
 int          AssetTreeIsPresent(int tree);
+// Port-only: called by both platforms' main right after config.ini is read.
+// Without game data the loaders fail one by one and the first unchecked one
+// crashes minutes later (the player's model, at NEW GAME), so stop here with a
+// message naming the folder instead. Does not return when the tree is missing.
+void         AssetPath_RequireTree(void);
 // 1 when an asset key (AssetSourceKey) names a base tree - "BIO/...",
 // "USA/..." or "JPN/..." - rather than a mode overlay.
 int          AssetKeyIsBaseTree(const char* key);
