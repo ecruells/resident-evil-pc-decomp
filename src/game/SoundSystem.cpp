@@ -685,6 +685,17 @@ static unsigned char bgm_group_for(unsigned char roomId, unsigned char bgmState)
 
 static void bgm_load_group(unsigned char group, int slotCount);
 
+// Port-added, for bgm_reload_soundtrack: the path each channel's bank was asked
+// for and the file that resolved to. Only meaningful while the handle is not 0.
+static char s_bgmPath[3][260];
+static char s_bgmFile[3][300];
+
+static void bgm_resolve_file(const char* path, char* out, size_t outSize)
+{
+    char buf[300];
+    snprintf(out, outSize, "%s", ResolveAssetRoot(path, buf, sizeof(buf)));
+}
+
 static void bgm_load_and_start(unsigned char bgmState)
 {
     int slotCount = 3;
@@ -764,7 +775,11 @@ static void bgm_load_group(unsigned char group, int slotCount)
         }
 
         ch->slot = loop;
+        snprintf(s_bgmPath[idx], sizeof(s_bgmPath[idx]), "%s", path);
+        bgm_resolve_file(path, s_bgmFile[idx], sizeof(s_bgmFile[idx]));
         pan_set(bank, 0);
+        // Port-added: the channel is music, for [Sound] BgmVolume.
+        Sound_SetBankIsBgm(bank, 1);
 
         // 0x0047f4df: three tracks load muted and are faded up later by the SCD
         // volume opcodes; everything else comes in at the default BGM volume.
@@ -819,6 +834,43 @@ void bgm_stop_group(void)
         g_SndBank[i].paused   = 0;
     }
     g_BGM_STATE = 0xFF;
+}
+
+// ============================================================================
+// Port-added: [Sound] Soundtrack changed while music is loaded. Every channel
+// whose file is a different one under the new choice is loaded again in place,
+// at the volume the scripts left it at, and started from the top if it was
+// playing. A silent channel is swapped too: a script may start it later. A
+// channel with no copy in either soundtrack plays on untouched, and one whose
+// new file does not load keeps the old one.
+// ============================================================================
+void bgm_reload_soundtrack(void)
+{
+    for (int i = 0; i < 3; i++) {
+        SndBankSlot* ch = &g_SndBank[i];
+        if (ch->handle == 0) continue;
+
+        char file[300];
+        bgm_resolve_file(s_bgmPath[i], file, sizeof(file));
+        if (strcmp(file, s_bgmFile[i]) == 0) continue;
+
+        const int bank = loadSndBankFromWav(s_bgmPath[i]);
+        if (bank == 0) {
+            dbg_printf("[bgm] soundtrack: ch%d '%s' FAILED TO LOAD\n", i, file);
+            continue;
+        }
+        const int old = ch->handle;
+        const int playing = getSndStat(old) == 1;
+        pan_set(bank, 0);
+        Sound_SetBankIsBgm(bank, 1);
+        set_volume(bank, getSndVol(old));
+        setSndStop(old);
+        destroySndBank(old);
+        ch->handle = bank;
+        memcpy(s_bgmFile[i], file, sizeof(file));
+        if (playing) SetSndSlot(bank, ch->slot);
+        dbg_printf("[bgm] soundtrack: ch%d '%s' playing=%d\n", i, file, playing);
+    }
 }
 
 // ============================================================================
@@ -1264,8 +1316,8 @@ static void voice_load_and_play(unsigned int id)
         return;
     }
 
-    // Port-added: a PS1-only voice clip, voice\P<row>_<id>.wav, which the asset
-    // migrator writes where the PS1 plays audio at this id that no PC file
+    // Port-added: a PS1-only voice clip, voice\P<row>_<id>.wav, which the Decomp
+    // Launcher writes where the PS1 plays audio at this id that no PC file
     // holds - an id sharing its name with a different clip (stage 0 ids 99
     // and 116 are both "V007_0d" and are not the same line), or an id whose
     // PC name record is empty (stage 4 ids 181/182). `row` is the first table

@@ -3,6 +3,8 @@
 // Adapted from Ghidra decompilation
 #include "Globals.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
+#include "LocaleText.h"
 #include "saturn/SaturnBattle.h"
 #include "../marni/MarniSystem.h"   // MarniHd_PumpDeferred (port-only)
 
@@ -28,6 +30,42 @@ int g_MaxHealthDisplayFlag;  // 0x00d227c0 (also written by the effect system)
 RectDrawDesc g_FadingRect = { 0x60000000, -160, -120, 320, 240, 0, 0, 0 };  // 0x004ba720
 static RectDrawDesc g_LetterboxBarTop    = { 0x60000000, -164, -130, 328,  38, 0, 0, 0 };  // 0x004ba730
 static RectDrawDesc g_LetterboxBarBottom = { 0x60000000, -164,   92, 328,  38, 0, 0, 0 };  // 0x004ba740
+
+// ============================================================================
+// Port-added: the F9 dialogs' lines from the locale's globals/prompts.json
+// (LocaleText.h), drawn as the original's PrintText8x14(x, y, 128, 1) calls
+// are. 0 when the locale has no such line: the caller draws its own.
+// ============================================================================
+static int locale_prompt(short x, short y, const char* key)
+{
+    const unsigned char* text = LocaleText_UiGlyphs("prompts", key);
+    if (text == NULL) return 0;
+    PrintText8x14Glyphs(x, y, 128, 1, text);
+    return 1;
+}
+
+// The built-in lines, as PrintText8x14 buffers ('.' as glyph 0x9d), for
+// [Debug] ExportLocale. The message Yes/No (Rendering.cpp) and the item box's
+// empty row (MainMenu.cpp) share the file.
+void Prompts_ExportText(LocaleUiSink& sink)
+{
+    if (Locale_IsJapanese()) {
+        sink.Print14("return_title", "RETURN TITLE");
+        sink.Print14("exit_game", "EXIT GAME");
+        sink.Print14("f9", "F9");
+        sink.Print14("cancel", "(CANCEL: OTHER KEY)");
+    } else {
+        sink.Print14("return_title_1", "Press F9 to abort game and return to");
+        sink.Print14("return_title_2", "title screen\x9d");
+        sink.Print14("return_title_3", "Or any other key to continue game\x9d");
+        sink.Print14("exit_game_1", "Press F9 to exit game and return");
+        sink.Print14("exit_game_2", "to desktop\x9d");
+        sink.Print14("exit_game_3", "Or any other key to return to");
+        sink.Print14("exit_game_4", "title screen\x9d");
+    }
+    sink.Print14("yes_no", "Yes  No");
+    sink.Print14("nothing", "_Nothing_");
+}
 
 // ============================================================================
 // main_loop - Main game update/rendering (0x00428eb0)
@@ -106,26 +144,39 @@ int main_loop(void)
         // 0x00484130, strings at 0x004cb2d8/0x004cb2d4/0x004cb2c0) shows a
         // dialog instead of the USA sentence: the action title at y=100, a
         // large "F9" at (0x8c,0x78) and the cancel hint at (0x1c,0xa0).
-        if (GetAssetVersion() != 0) {
-            sprintf(PRINT_TEXT_BUFFER, "RETURN TITLE");
-            PrintText8x14(0x46, 100, 128, 1);
+        // Port-only: each line can come from the locale (locale_prompt).
+        if (Locale_IsJapanese()) {
+            if (!locale_prompt(0x46, 100, "return_title")) {
+                sprintf(PRINT_TEXT_BUFFER, "RETURN TITLE");
+                PrintText8x14(0x46, 100, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "F9");
-            PrintText8x14(0x8c, 0x78, 128, 1);
+            if (!locale_prompt(0x8c, 0x78, "f9")) {
+                sprintf(PRINT_TEXT_BUFFER, "F9");
+                PrintText8x14(0x8c, 0x78, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "(CANCEL: OTHER KEY)");
-            PrintText8x14(0x1c, 0xa0, 128, 1);
+            if (!locale_prompt(0x1c, 0xa0, "cancel")) {
+                sprintf(PRINT_TEXT_BUFFER, "(CANCEL: OTHER KEY)");
+                PrintText8x14(0x1c, 0xa0, 128, 1);
+            }
         } else {
-            sprintf(PRINT_TEXT_BUFFER, "Press F9 to abort game and return to");
-            PrintText8x14(16, 100, 128, 1);
+            if (!locale_prompt(16, 100, "return_title_1")) {
+                sprintf(PRINT_TEXT_BUFFER, "Press F9 to abort game and return to");
+                PrintText8x14(16, 100, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "title screen.");
-            PRINT_TEXT_BUFFER[0x0C] = 0x9d;
-            PrintText8x14(16, 116, 128, 1);
+            if (!locale_prompt(16, 116, "return_title_2")) {
+                sprintf(PRINT_TEXT_BUFFER, "title screen.");
+                PRINT_TEXT_BUFFER[0x0C] = 0x9d;
+                PrintText8x14(16, 116, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "Or any other key to continue game.");
-            PRINT_TEXT_BUFFER[0x21] = 0x9d;
-            PrintText8x14(16, 150, 128, 1);
+            if (!locale_prompt(16, 150, "return_title_3")) {
+                sprintf(PRINT_TEXT_BUFFER, "Or any other key to continue game.");
+                PRINT_TEXT_BUFFER[0x21] = 0x9d;
+                PrintText8x14(16, 150, 128, 1);
+            }
         }
 
         g_window_rect.w = 320;
@@ -153,29 +204,43 @@ int main_loop(void)
     if (g_displayExitGameScreen_flag != 0) {
         // F9 exit-to-desktop prompt. The Japanese build shows the same dialog
         // with "EXIT GAME" at x=0x5a instead of "RETURN TITLE" at x=0x46.
-        if (GetAssetVersion() != 0) {
-            sprintf(PRINT_TEXT_BUFFER, "EXIT GAME");
-            PrintText8x14(0x5a, 100, 128, 1);
+        if (Locale_IsJapanese()) {
+            if (!locale_prompt(0x5a, 100, "exit_game")) {
+                sprintf(PRINT_TEXT_BUFFER, "EXIT GAME");
+                PrintText8x14(0x5a, 100, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "F9");
-            PrintText8x14(0x8c, 0x78, 128, 1);
+            if (!locale_prompt(0x8c, 0x78, "f9")) {
+                sprintf(PRINT_TEXT_BUFFER, "F9");
+                PrintText8x14(0x8c, 0x78, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "(CANCEL: OTHER KEY)");
-            PrintText8x14(0x1c, 0xa0, 128, 1);
+            if (!locale_prompt(0x1c, 0xa0, "cancel")) {
+                sprintf(PRINT_TEXT_BUFFER, "(CANCEL: OTHER KEY)");
+                PrintText8x14(0x1c, 0xa0, 128, 1);
+            }
         } else {
-            sprintf(PRINT_TEXT_BUFFER, "Press F9 to exit game and return");
-            PrintText8x14(16, 100, 128, 1);
+            if (!locale_prompt(16, 100, "exit_game_1")) {
+                sprintf(PRINT_TEXT_BUFFER, "Press F9 to exit game and return");
+                PrintText8x14(16, 100, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "to desktop.");
-            PRINT_TEXT_BUFFER[0x0A] = 0x9d;
-            PrintText8x14(16, 116, 128, 1);
+            if (!locale_prompt(16, 116, "exit_game_2")) {
+                sprintf(PRINT_TEXT_BUFFER, "to desktop.");
+                PRINT_TEXT_BUFFER[0x0A] = 0x9d;
+                PrintText8x14(16, 116, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "Or any other key to return to");
-            PrintText8x14(16, 150, 128, 1);
+            if (!locale_prompt(16, 150, "exit_game_3")) {
+                sprintf(PRINT_TEXT_BUFFER, "Or any other key to return to");
+                PrintText8x14(16, 150, 128, 1);
+            }
 
-            sprintf(PRINT_TEXT_BUFFER, "title screen.");
-            PRINT_TEXT_BUFFER[0x0C] = 0x9d;
-            PrintText8x14(16, 166, 128, 1);
+            if (!locale_prompt(16, 166, "exit_game_4")) {
+                sprintf(PRINT_TEXT_BUFFER, "title screen.");
+                PRINT_TEXT_BUFFER[0x0C] = 0x9d;
+                PrintText8x14(16, 166, 128, 1);
+            }
         }
 
         g_window_rect.w = 320;

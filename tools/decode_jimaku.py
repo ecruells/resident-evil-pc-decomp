@@ -30,7 +30,7 @@ survives verbatim and a pixel whose three source bytes are all zero is
 transparent.  The tool keeps that level and writes each file as one 8-bit
 greyscale PNG, 320 wide, the 18-row lines stacked top to bottom
 (jimakuNN.png).  The PNG is filter 0 with stored deflate blocks, byte-identical
-to what tools/asset_migrator writes.
+to what the launcher writes.
 
 Usage (from the repo root):
     python tools/decode_jimaku.py --iso <BiohazardDirectrorsCut.img> \\
@@ -62,7 +62,7 @@ def decode_line(raw):
 
 def write_png(path, width, height, pixels):
     """8-bit greyscale PNG, filter 0, stored deflate blocks (no compression),
-    laid out exactly like encodeGreyPng in tools/asset_migrator/src/core/Png.cpp."""
+    laid out exactly like encodeGreyPng in (launcher) src/core/Png.cpp."""
     raw = b"".join(b"\x00" + pixels[y * width:(y + 1) * width] for y in range(height))
     z = bytearray(b"\x78\x01")
     pos = 0

@@ -507,6 +507,7 @@ static MarniHandle CreateTextureHd(MarniDX* dx, int width, int height,
         }
         if (key != NULL && !region && ref == NULL) {
             HdTextures_DumpNamed(key, width, height, rgba);
+            HdTextures_NoteLocalePicture(key, width, height, rgba);
             const int r = HdTextures_TryNamed(key, &hd, &hdW, &hdH, &token);
             if (r == 1) {
                 MarniHandle tex = dx->CreateTexture(hdW, hdH, 32, hd->data(), NULL, NULL);
@@ -540,6 +541,7 @@ static MarniHandle CreateTextureHd(MarniDX* dx, int width, int height,
         int drawnW = 0, drawnH = 0;
         if (r == 0 && HdTextures_PictureFor(width, height, rgba, &drawn, &drawnW, &drawnH)) {
             MarniHandle tex = dx->CreateTexture(drawnW, drawnH, 32, drawn, NULL, NULL);
+            dx->SetTextureSmooth(tex);
             if (tex != MARNI_NULL_HANDLE) return tex;
         }
     }
@@ -1243,8 +1245,11 @@ void MarniDrawSprite(float x, float y, float w, float h,
 {
     CMarniDirect3D* pD3D = (CMarniDirect3D*)g_pMarniDirect3D;
     if (!pD3D || !pD3D->m_isInitialized) return;
+    // Port-only: the HD text (SetTextureSmooth) is the one 2D art filtered.
+    const MarniSampler sampler = pD3D->m_pDX->TextureSmooth(tex) ? MARNI_SAMPLER_LINEAR
+                                                                 : MARNI_SAMPLER_POINT;
     pD3D->m_pDX->DrawSprite(x, y, w, h, u0, v0, u1, v1,
-                             color, tex, MARNI_SAMPLER_POINT,
+                             color, tex, sampler,
                              MARNI_BLEND_ALPHA);
 }
 

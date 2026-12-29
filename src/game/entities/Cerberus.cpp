@@ -41,6 +41,7 @@
 // All original addresses from Ghidra.
 #include "EntityCommon.h"
 #include "../../Globals.h"
+#include "../Vibration.h"
 #include <cstdlib>
 
 extern void ResetJointTransforms(void);                       // 0x0048bad0
@@ -1195,6 +1196,9 @@ unsigned char cerberus_bite_player(void)
     unsigned char facing = (unsigned char)is_facing_toward_entity(&g_playerEntity);
     g_playerEntity.isBeingAttackedFlag = (unsigned char)(facing + 1);
     g_playerEntity.action_behavior     = (unsigned char)(facing + 0x66);
+    // Port-added, Dual Shock Ver. STAGE1 0x80117b9c: the ordinary bite.
+    Vib_Small(5, 0);
+    Vib_Large(5, 200, 0);
     g_playerEntity.health = (short)(g_playerEntity.health - 0xC);
 
     CB_TURN_DELTA = 0x200;
@@ -1576,6 +1580,9 @@ void cerberus_beh_maul(void)
         g_playerEntity.action_behavior = 0;
         g_playerEntity.action_state = 0;
         ENTITY->move_speed_current = 0;
+        // Port-added, Dual Shock Ver. STAGE1 0x80114438: the dog pins the player.
+        Vib_LargeRamp(20, 120, 120, 0);
+        Vib_LargeRamp(45, 250, 100, 40);
         return;
     }
 
@@ -1589,14 +1596,21 @@ void cerberus_beh_maul(void)
     }
 
     char frame = (char)ENTITY->animation_frame_id;
+    // Dual Shock Ver. STAGE1 0x801145dc..0x801148f0 (identical in STAGE3): the
+    // rumble rides on the same four frames as the sounds.
     if (frame == 0x2A) {        // 42 - the kill
         g_playerEntity.health = -1;
+        Vib_Small(15, 0);
+        Vib_LargeRamp(20, 250, 100, 0);
     }
     if (frame == 0x28) {        // 40
         Snd_em(3);
+        Vib_Small(15, 0);
+        Vib_LargeRamp(30, 250, 100, 0);
     }
     if (frame == 0x5E) {        // 94
         Snd_em(7);
+        Vib_Small(8, 0);
     }
     if (frame == 0x66) {        // 102 - the body goes grey
         CB_BLOOD = 6;
@@ -1609,6 +1623,9 @@ void cerberus_beh_maul(void)
         JointApplyColorTint((JointStruct*)((int)ENTITY->jointsStructs + 0x1F0),
                             0x30, 0x80820, (void*)0x00606060);
         Play3DSnd(3, 3, 0, (int)g_playerEntity.scaMatrixData.localMatrix.t);
+        Vib_Small(8, 0);
+        Vib_LargeRamp(8, 100, 250, 0);
+        Vib_LargeRamp(60, 250, 0, 8);
     }
 
     cerberus_spawn_blood(&g_playerEntity, 1, 3);

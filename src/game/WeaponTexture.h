@@ -8,7 +8,7 @@
 // CHAR10/11; Jill's flamethrower W15, only on Chris's CHAR10) comes out wrong
 // on every other model.
 //
-// The asset migrator can write `Players/W<nn>_<c>.TIM` (c = the character
+// The Decomp Launcher can write `Players/W<nn>_<c>.TIM` (c = the character
 // block, player id & 3) next to the weapon: 256x256 8 bpp, one CLUT row. The
 // left half is the page the weapon was drawn for; the right half is a mask,
 // non-zero on the GUN's texels (the ones no outfit of that character

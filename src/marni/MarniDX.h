@@ -151,6 +151,13 @@ public:
     // a caller that kept a handle can tell it still names the same texture.
     unsigned int TextureSerial(MarniHandle tex) const;
 
+    // Port-only (HD text): a texture of anti-aliased text the game drew itself
+    // is sampled linearly by the 2D sprite path, which point-samples the rest:
+    // point-sampling it at any size but its own drops rows and columns of the
+    // letters. The mark goes with the texture, not the slot.
+    void SetTextureSmooth(MarniHandle tex);
+    BOOL TextureSmooth(MarniHandle tex) const;
+
     // Return the dimensions of a live handle (fills *w/*h). No-op if invalid.
     void GetTextureSize(MarniHandle tex, int* outWidth, int* outHeight) const;
 

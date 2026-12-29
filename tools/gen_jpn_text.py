@@ -20,7 +20,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from jpn_font_table import build_map  # noqa: E402
+from jpn_font_table import build_lab_map, build_map  # noqa: E402
 import jpn_msg_decode as msg  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +38,11 @@ HEADER_TOP = '''\
 // `n` is carried explicitly rather than inferred from `b1 == 0`, because a
 // second byte of zero is legal and common: it is column 0 of a row, so U+58CA
 // is the two bytes F9 00 and U+4E45 is FA 00.
+//
+// `lab` marks the glyphs of the second kanji page, which replaces right page
+// rows 14-17 (0xFA 00..3B) while the game is in the laboratory (stage 5):
+// Biohazard.exe 0x0044C390, data\\FONT02.PIX. The same bytes draw another
+// character everywhere else, and no character is on both pages.
 #pragma once
 
 namespace pft_detail {
@@ -47,6 +52,7 @@ struct JpnGlyph {
     unsigned char  n;
     unsigned char  b0;
     unsigned char  b1;
+    unsigned char  lab;
 };
 
 constexpr JpnGlyph kJpnGlyphs[] = {
@@ -144,9 +150,10 @@ def comment(text, width=46):
 
 def gen_header():
     m = build_map()
-    rows = sorted((ord(ch), seq) for ch, seq in m.items() if len(ch) == 1)
+    rows = sorted([(ord(ch), seq, 0) for ch, seq in m.items() if len(ch) == 1] +
+                  [(ord(ch), seq, 1) for ch, seq in build_lab_map().items()])
     out = [HEADER_TOP]
-    for cp, seq in rows:
+    for cp, seq, lab in rows:
         b0 = seq[0]
         b1 = seq[1] if len(seq) > 1 else 0
         n = len(seq)
@@ -155,7 +162,7 @@ def gen_header():
         # comment (MSVC C4010), silently dropping a glyph - 'a' in practice.
         if cp < 0x21 or cp == 0x7F or name == '\\':
             name = 'U+%04X' % cp
-        out.append('    { 0x%04X, %d, 0x%02X, 0x%02X },  // %s\n' % (cp, n, b0, b1, name))
+        out.append('    { 0x%04X, %d, 0x%02X, 0x%02X, %d },  // %s\n' % (cp, n, b0, b1, lab, name))
     out.append(HEADER_BOTTOM)
     return ''.join(out)
 

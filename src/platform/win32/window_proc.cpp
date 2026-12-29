@@ -1,6 +1,8 @@
 // WindowProc.cpp - Main window procedure + keyboard input handling
 // WindowProc (0x00441170), OnKeyDown (0x00497830)
 #include "Globals.h"
+#include "game/Vibration.h"
+#include "marni/MarniInput.h"
 #include <mmsystem.h>
 
 // ============================================================================
@@ -81,6 +83,9 @@ void OnKeyDown(HWND hwnd, WPARAM wparam)
 // ============================================================================
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    // Port addition: the pads are looked for again after a device change.
+    if (msg == WM_DEVICECHANGE) MarniPadDevicesChanged();
+
     // 0x0044119c: Check if Marni Direct3D handles this message first
     if (g_pMarniDirect3D != NULL) {
         // Call vtable[5] -> HandleWindowMessage (0x00448b60)
@@ -109,6 +114,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                     g_bMCIVideoEvent = TRUE;
                 }
                 PauseSounds();
+                Vib_Reset();    // port-added: no motor left running unfocused
             } else {
                 // Window activated
                 g_bWindowFocused = TRUE;

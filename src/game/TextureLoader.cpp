@@ -645,6 +645,54 @@ void ProcessTextureImage(void* imageBuffer, short textureBankID, short pageOffse
 }
 
 // ============================================================================
+// The Japanese font's laboratory kanji (0x0044C390, Biohazard.exe)
+// When a stage starts the original loads data\Pbfont3n.tim over the kanji page
+// (0x1F) in the laboratory (g_stageId 4), and data\Pbfont1.tim again on the
+// way out. The two differ in the last four rows, the 0xFA glyphs: 72 cells of
+// 14x14, which data\FONT02.PIX holds alone (256x56, 4 bpp, FONT.TIM's palette).
+// The port keeps those rows as a texture of their own, and AddTintSprite draws
+// from it while the game is in that stage.
+// ============================================================================
+static MarniHandle s_jpnLabFont = MARNI_NULL_HANDLE;
+
+MarniHandle JpnLabFont_Texture(void)
+{
+    return s_jpnLabFont;
+}
+
+// `fontTim` is data\\FONT.TIM, for its palette.
+void JpnLabFont_Load(const unsigned char* fontTim)
+{
+    enum { W = 256, H = 4 * 14 };
+    if (*(const DWORD*)fontTim != 0x10 || (((const DWORD*)fontTim)[1] & 0xF) != 8) return;
+    const WORD* clut = (const WORD*)(fontTim + 20);
+
+    char resolved[260], path[260];
+    plat_normalize_path(ResolveAssetRoot(GAME_DATA_ROOT "data\\FONT02.PIX", resolved, sizeof(resolved)),
+                        path, sizeof(path));
+    size_t size = 0;
+    unsigned char* pix = (unsigned char*)plat_file_read_all(path, &size);
+    if (pix == NULL || size < W * H / 2) {
+        dbg_printf("[TEX] %s missing - the laboratory's Japanese text will be wrong\n", path);
+        free(pix);
+        return;
+    }
+    DWORD palette[16];
+    palette[0] = 0;   // index 0 is transparent, as on the font sheet
+    for (int i = 1; i < 16; i++) {
+        const WORD c = clut[i];
+        palette[i] = 0xFF000000u | ((DWORD)(((c >> 10) & 0x1F) * 255 / 31) << 16) |
+                     ((DWORD)(((c >> 5) & 0x1F) * 255 / 31) << 8) | (DWORD)((c & 0x1F) * 255 / 31);
+    }
+    std::vector<DWORD> rgba(W * H);
+    for (int i = 0; i < W * H; i++) {
+        rgba[i] = palette[(i & 1) ? pix[i / 2] >> 4 : pix[i / 2] & 0xF];
+    }
+    free(pix);
+    MarniCreateTexture(W, H, 32, rgba.data(), &s_jpnLabFont);
+}
+
+// ============================================================================
 // LoadTexturePage (0x0046c870)
 // General-purpose texture loader with explicit positioning and flag control.
 // Slot shifted by +0xF; uses alternate 0xDF scaling for descriptor table lookups.
@@ -1470,7 +1518,7 @@ const char* HdItemIconKey(const void* buffer, int row, char* out, size_t outSize
         return out;
     }
     const char* slash = strchr(sheetKey, '/');
-    if (slash == NULL || strncmp(sheetKey, "USA/", 4) == 0 || strncmp(sheetKey, "JPN/", 4) == 0) {
+    if (slash == NULL || AssetKeyIsBaseTree(sheetKey)) {
         snprintf(out, outSize, "%s/%02d", sheetKey, row);   // the base tree's own
         return out;
     }
@@ -1488,7 +1536,7 @@ const char* HdItemIconKey(const void* buffer, int row, char* out, size_t outSize
     const WORD* clut = (cc->clutData != NULL && cc->bpp == 8 && cc->clutEntries >= 256 &&
                         cc->numCLUTs > 2) ? cc->clutData + 2 * 256 : NULL;
     const unsigned char* icon = (const unsigned char*)buffer + row * kItemIconBytes;
-    const char* base = GetAssetVersion() ? "JPN" : "USA";
+    const char* base = GetAssetTreeName();
     const std::string rel(slash + 1);
     std::string found;
     const std::vector<unsigned char>& own = BaseItemSheet(rel);

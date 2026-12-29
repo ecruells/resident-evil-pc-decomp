@@ -7,6 +7,9 @@
 #include "../platform/platform.h"
 #include "AssetPath.h"   // SetAssetBase / SetSaveRoot / SetAssetVersion
 #include "HdTextures.h"  // HdTextures_Configure
+#include "../game/Outfits.h"  // outfit_configure
+#include "Controllers.h"
+#include "Locale.h"      // Locale_Configure / Locale_Resolve
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,6 +57,7 @@ const int kOwnedKeyCount = (int)(sizeof(kOwnedKeys) / sizeof(kOwnedKeys[0]));
 // save on exit in the middle of one must not record that as the player's choice.
 const OwnedKey kGameKeys[] = {
     { "Assets", "Version" },
+    { "Assets", "Locale" },
     { "Game",   "Mode" },
     { "Game",   "Ps1EndingCredits" },
     { "Game",   "Ps1FmvSubtitles" },
@@ -61,7 +65,19 @@ const OwnedKey kGameKeys[] = {
     { "Game",   "BattleGame" },
     { "Game",   "WesternDifficulty" },
     { "Textures", "HdTextures" },
+    // Port-added Dual Shock Ver. / audio settings (Globals.h).
+    { "Sound",  "Soundtrack" },
+    { "Sound",  "DualShockMovies" },
+    { "Sound",  "Mono" },
+    { "Sound",  "BgmVolume" },
+    { "Sound",  "SeVolume" },
+    { "Input",  "AnalogStick" },
+    { "Input",  "Vibration" },
 };
+
+// The first of the sound / pad keys above, the ones the in-game options menu
+// can change too (ConfigFile_SaveSoundSettings).
+const int kFirstSoundKey = 9;
 
 // -1 = not chosen in the menu: write what is running.
 int s_hdTexturesPending = -1;
@@ -308,6 +324,46 @@ const char* ConfigFile_Find(void)
 // missing name falls back to OG rather than refusing to start: a typo should
 // give the stock game, not a black screen.
 // ---------------------------------------------------------------------------
+// [Input] AnalogStick <-> PAD_ANALOG_*. A number is accepted too.
+static const char* const kPadAnalogNames[PAD_ANALOG_MODE_COUNT] = {
+    "CLASSIC", "DUALSHOCK", "OFF"
+};
+
+static const char* PadAnalogModeName(int mode)
+{
+    if (mode < 0 || mode >= PAD_ANALOG_MODE_COUNT) mode = PAD_ANALOG_CLASSIC;
+    return kPadAnalogNames[mode];
+}
+
+static int ParsePadAnalogMode(const char* name)
+{
+    if (name == NULL) return PAD_ANALOG_CLASSIC;
+    if (name[0] >= '0' && name[0] <= '9') {
+        const int n = atoi(name);
+        return (n >= 0 && n < PAD_ANALOG_MODE_COUNT) ? n : PAD_ANALOG_CLASSIC;
+    }
+    for (int i = 0; i < PAD_ANALOG_MODE_COUNT; i++) {
+        if (_stricmp(name, kPadAnalogNames[i]) == 0) return i;
+    }
+    return PAD_ANALOG_CLASSIC;
+}
+
+// [Sound] Soundtrack <-> SOUNDTRACK_*.
+static int ParseSoundtrack(const char* name)
+{
+    for (int i = 0; i < SOUNDTRACK_COUNT; i++) {
+        if (_stricmp(name, g_soundtrackNames[i]) == 0) return i;
+    }
+    return SOUNDTRACK_ORIGINAL;
+}
+
+static int ClampVolume(int v)
+{
+    if (v < 0) return 0;
+    if (v > AUDIO_VOLUME_MAX) return AUDIO_VOLUME_MAX;
+    return v;
+}
+
 static const char* const kGameModeNames[] = { "OG", "DC", "SATURN", "DS" };
 static const int kGameModeCount =
     (int)(sizeof(kGameModeNames) / sizeof(kGameModeNames[0]));
@@ -377,13 +433,17 @@ void ConfigFile_EnsureExists(void)
         "VSync=%d\n"
         "\n"
         "[Assets]\n"
-        "; Folder that holds the USA/ and JPN/ data trees. Relative paths are\n"
-        "; resolved from the game binary's own directory. Leave it empty to use\n"
-        "; that directory itself, i.e. put USA/ next to the executable.\n"
+        "; Folder that holds the data tree (BIO/, or a PC release's USA/ / JPN/).\n"
+        "; Relative paths are resolved from the game binary's own directory.\n"
+        "; Leave it empty to use that directory itself.\n"
         "Path=\n"
-        "; Which tree to run. USA = North American/GOG, JPN = Japanese PC\n"
-        "; (Biohazard). Selects the subfolder of Path that every asset uses.\n"
+        "; Only used when there is no BIO/ folder (the launcher's unified\n"
+        "; tree, which always wins): which PC tree to run. USA = North\n"
+        "; American/GOG, JPN = Japanese PC (Biohazard).\n"
         "Version=%s\n"
+        "; Language, a folder of BIO/locales (en_us, ja_jp, ...). Empty = the\n"
+        "; tree's own. A USA/ tree always runs en_us and a JPN/ tree ja_jp.\n"
+        "Locale=%s\n"
         "\n"
         "[Save]\n"
         "; Folder holding savedat*.dat, relative to the binary's directory unless\n"
@@ -425,13 +485,34 @@ void ConfigFile_EnsureExists(void)
         "; or a port-2 X+Y+Z+Start code; this is a read-time override for players\n"
         "; who would rather not do either, and it never writes the unlock into a\n"
         "; save. Works in every Mode (OG and DC included) but needs the SATURN/\n"
-        "; folder imported with the asset migrator; without it the item is hidden.\n"
+        "; folder imported with the launcher; without it the item is hidden.\n"
         "BattleGame=%d\n"
         "; 1 = play the PC release with the rules the PS1 / Saturn USA releases and\n"
         "; the Director's Cut ship: second-playthrough enemies from the first run,\n"
         "; no auto-aim, 2 ink ribbons per pick-up. Always on in Mode=SATURN and in\n"
         "; Mode=DC (except TRAINING), so it only matters for Mode=OG.\n"
         "WesternDifficulty=%d\n"
+        "\n"
+        "[Sound]\n"
+        "; The music, in any Mode: ORIGINAL, DUALSHOCK (the Director's Cut - Dual\n"
+        "; Shock Ver.'s) or SATURN. The launcher installs the alternatives into\n"
+        "; <tree>/Sound/alt/; a track one does not have plays as usual.\n"
+        "Soundtrack=ORIGINAL\n"
+        "; 1 = play the Dual Shock Ver.'s re-scored FMVs (<tree>/Movie/DUALSHOCK).\n"
+        "DualShockMovies=0\n"
+        "; 1 = mix everything down to mono, the PS1 options screen's MONAURAL.\n"
+        "Mono=0\n"
+        "; Music and sound-effect volume, 0 (silent) to 10 (as the game sets it).\n"
+        "BgmVolume=10\n"
+        "SeVolume=10\n"
+        "\n"
+        "[Outfits]\n"
+        "; What each character wears in every game mode: the name of a folder in\n"
+        "; Enemy/outfits/<chris|jill|rebecca>. default = the game decides, as in\n"
+        "; each release. OPTIONS > BONUS and the launcher change these.\n"
+        "Chris=default\n"
+        "Jill=default\n"
+        "Rebecca=default\n"
         "\n"
         "[Textures]\n"
         "; 1 = use the high-resolution replacements in the HD/ folder beside\n"
@@ -456,11 +537,18 @@ void ConfigFile_EnsureExists(void)
         "[Input]\n"
         "; 32 keyboard virtual-key codes, then 128 bytes of pad bindings, as hex.\n"
         "KeyDef=%s\n"
-        "SideDef=%s\n",
+        "SideDef=%s\n"
+        "; How the left stick moves the player. CLASSIC = a direction past a\n"
+        "; third of the travel, DUALSHOCK = the Dual Shock Ver.'s own thresholds\n"
+        "; (turning past 3/8 of the travel, walking past 5/8), OFF = d-pad only.\n"
+        "AnalogStick=CLASSIC\n"
+        "; 1 = vibrate the gamepad as the Dual Shock Ver. does (XInput / SDL pads).\n"
+        "Vibration=0\n",
         g_bFullScreen ? 1 : 0,
         (unsigned)g_dwScreenWidth, (unsigned)g_dwScreenHeight,
         (unsigned)g_dwBitDepth, g_bVSync ? 1 : 0,
-        (GetAssetVersion() == 1) ? "JPN" : "USA",
+        GetAssetVersionSetting() ? "JPN" : "USA",
+        Locale_ConfiguredId(),
         GameModeName(g_GameMode),
         g_bPs1EndingCredits ? 1 : 0,
         g_bPs1FmvSubtitles ? 1 : 0,
@@ -517,13 +605,6 @@ BOOL ConfigFile_Load(void)
     if (ReadValue(path, "Input", "SideDef", buf, sizeof(buf))) {
         HexDecode(buf, g_joystickBindingData, (int)sizeof(g_joystickBindingData));
     }
-    // The gamepad layout the title screen's options menu saved. Only a
-    // complete value is taken: a short one would leave half a table behind.
-    if (ReadValue(path, "Input", "PadDef", buf, sizeof(buf)) &&
-        strlen(buf) == sizeof(g_JoyRemapTbl[1]) * 2) {
-        HexDecode(buf, (BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]));
-    }
-
     // Asset and save folders. [Assets] Path is the folder that holds the USA/
     // and JPN/ trees; [Save] Path is where savedat*.dat goes. Both are relative
     // to the executable's directory unless written absolute.
@@ -540,6 +621,13 @@ BOOL ConfigFile_Load(void)
     if (ReadValue(path, "Assets", "Version", version, sizeof(version))) {
         SetAssetVersion(version);
     }
+    // Port-added: the language (system/Locale.h). Resolved after the tree is
+    // known, since a USA / JPN tree fixes it and BIO has to be able to draw it.
+    char locale[32];
+    if (ReadValue(path, "Assets", "Locale", locale, sizeof(locale))) {
+        Locale_Configure(locale);
+    }
+    Locale_Resolve();
 
     dbg_printf("[CONFIG] assets=%s save=%s\n", GetAssetRoot(), GetSaveRoot());
 
@@ -550,6 +638,8 @@ BOOL ConfigFile_Load(void)
                                      0
 #endif
                                      );
+    // Port-added: dump the built-in text as locale JSON (Locale.h).
+    Locale_SetExportRequested(ReadInt(path, "Debug", "ExportLocale", 0));
 
     // Content mode. [Game] Mode is the single switch: it sets g_GameMode AND
     // the asset overlay folder.
@@ -577,6 +667,38 @@ BOOL ConfigFile_Load(void)
     g_bSaturnBattleGame = ReadInt(path, "Game", "BattleGame", 0) != 0;
     // Western difficulty for the PC release and the DC (not TRAINING); the USA Saturn forces it.
     g_bWesternDifficultyOption = ReadInt(path, "Game", "WesternDifficulty", 0) != 0;
+    // Port-added: the Dual Shock Ver. features and the audio mix (Globals.h).
+    {
+        char music[16];
+        if (ReadValue(path, "Sound", "Soundtrack", music, sizeof(music))) {
+            g_iSoundtrack = ParseSoundtrack(music);
+        } else {
+            // The key before there was more than one alternative.
+            g_iSoundtrack = ReadInt(path, "Sound", "DualShockMusic", 0) ? SOUNDTRACK_DUALSHOCK
+                                                                        : SOUNDTRACK_ORIGINAL;
+        }
+    }
+    g_bDualShockMovies = ReadInt(path, "Sound", "DualShockMovies", 0) != 0;
+    g_bAudioMono       = ReadInt(path, "Sound", "Mono", 0) != 0;
+    g_iBgmVolume       = ClampVolume(ReadInt(path, "Sound", "BgmVolume", AUDIO_VOLUME_MAX));
+    g_iSeVolume        = ClampVolume(ReadInt(path, "Sound", "SeVolume", AUDIO_VOLUME_MAX));
+    {
+        char analog[16];
+        g_iPadAnalogMode = ReadValue(path, "Input", "AnalogStick", analog, sizeof(analog))
+                               ? ParsePadAnalogMode(analog) : PAD_ANALOG_CLASSIC;
+    }
+    g_bVibration       = ReadInt(path, "Input", "Vibration", 0) != 0;
+    SetAssetAlternates(g_iSoundtrack != SOUNDTRACK_ORIGINAL ? g_soundtrackNames[g_iSoundtrack] : "",
+                       g_bDualShockMovies ? 1 : 0);
+
+    // Port-added: the outfit of each playable character (game/Outfits.h).
+    for (int c = 0; c < OUTFIT_CHAR_COUNT; ++c) {
+        char outfit[128];
+        if (ReadValue(path, "Outfits", outfit_config_key(c), outfit, sizeof(outfit))) {
+            outfit_configure(c, outfit);
+        }
+    }
+
     // Port-added: high-resolution texture replacement and the dump that feeds
     // it (system/HdTextures.h).
     HdTextures_Configure(ReadInt(path, "Textures", "HdTextures", 1) != 0,
@@ -584,6 +706,8 @@ BOOL ConfigFile_Load(void)
     dbg_printf("[CONFIG] mode=%s overlay=%s ps1_credits=%d\n", GameModeName(g_GameMode),
                GetAssetModeName()[0] ? GetAssetModeName() : "(none)",
                g_bPs1EndingCredits ? 1 : 0);
+
+    Controllers_Load();
 
     // The port always renders in hardware; the original's adapter picker is gone.
     g_dwSelectedDisplayAdapterID = 1;
@@ -596,7 +720,9 @@ BOOL ConfigFile_Load(void)
 }
 
 // ---------------------------------------------------------------------------
-static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
+// what: 0 = the keys the game owns, 1 = those and every options-menu key,
+// 2 = those and only the sound / pad keys (kFirstSoundKey on).
+static void SaveKeys(int what, int gameMode, const char* localeId)
 {
     const char* path = ConfigFile_Find();
 
@@ -644,27 +770,38 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
         SetValue(kOwnedKeys[i].section, kOwnedKeys[i].key, values[i], lines, &count);
     }
 
-    // Static: this runs on a game task's stack when the options menu saves.
-    static char padHex[32 * 4 * 2 + 1];
-    if (gameSettings) {
+    if (what != 0) {
         char game[kGameKeyCount][16];
-        snprintf(game[0], sizeof(game[0]), "%s", regionJpn ? "JPN" : "USA");
-        snprintf(game[1], sizeof(game[1]), "%s", GameModeName(gameMode));
-        snprintf(game[2], sizeof(game[2]), "%d", g_bPs1EndingCredits ? 1 : 0);
-        snprintf(game[3], sizeof(game[3]), "%d", g_bPs1FmvSubtitles ? 1 : 0);
-        snprintf(game[4], sizeof(game[4]), "%d", g_bSkipUnskippableFmv ? 1 : 0);
-        snprintf(game[5], sizeof(game[5]), "%d", g_bSaturnBattleGame ? 1 : 0);
-        snprintf(game[6], sizeof(game[6]), "%d", g_bWesternDifficultyOption ? 1 : 0);
-        snprintf(game[7], sizeof(game[7]), "%d",
+        // The tree a legacy install would need for this language; with BIO/
+        // present the tree is BIO whatever Version says.
+        snprintf(game[0], sizeof(game[0]), "%s",
+                 (localeId != NULL && Locale_IdIsJapanese(localeId)) ? "JPN" : "USA");
+        snprintf(game[1], sizeof(game[1]), "%s", localeId != NULL ? localeId : "");
+        snprintf(game[2], sizeof(game[2]), "%s", GameModeName(gameMode));
+        snprintf(game[3], sizeof(game[3]), "%d", g_bPs1EndingCredits ? 1 : 0);
+        snprintf(game[4], sizeof(game[4]), "%d", g_bPs1FmvSubtitles ? 1 : 0);
+        snprintf(game[5], sizeof(game[5]), "%d", g_bSkipUnskippableFmv ? 1 : 0);
+        snprintf(game[6], sizeof(game[6]), "%d", g_bSaturnBattleGame ? 1 : 0);
+        snprintf(game[7], sizeof(game[7]), "%d", g_bWesternDifficultyOption ? 1 : 0);
+        snprintf(game[8], sizeof(game[8]), "%d",
                  s_hdTexturesPending >= 0 ? s_hdTexturesPending : (HdTextures_ReplaceEnabled() ? 1 : 0));
-        for (int i = 0; i < kGameKeyCount; ++i) {
+        snprintf(game[9], sizeof(game[9]), "%s", g_soundtrackNames[g_iSoundtrack]);
+        snprintf(game[10], sizeof(game[10]), "%d", g_bDualShockMovies ? 1 : 0);
+        snprintf(game[11], sizeof(game[11]), "%d", g_bAudioMono ? 1 : 0);
+        snprintf(game[12], sizeof(game[12]), "%d", g_iBgmVolume);
+        snprintf(game[13], sizeof(game[13]), "%d", g_iSeVolume);
+        snprintf(game[14], sizeof(game[14]), "%s", PadAnalogModeName(g_iPadAnalogMode));
+        snprintf(game[15], sizeof(game[15]), "%d", g_bVibration ? 1 : 0);
+        for (int i = (what == 2) ? kFirstSoundKey : 0; i < kGameKeyCount; ++i) {
             SetValue(kGameKeys[i].section, kGameKeys[i].key, game[i], lines, &count);
         }
-        // The gamepad layout: g_JoyRemapTbl[1], 32 little-endian dwords. A key
-        // of its own - SideDef above is the 1997 installer's blob, which the
-        // game reads and writes back but never applies to the live table.
-        HexEncode((const BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]), padHex);
-        SetValue("Input", "PadDef", padHex, lines, &count);
+        // The gamepad layout has a file of its own. (SideDef above is the 1997
+        // installer's blob, read and written back but never applied.)
+        Controllers_Save();
+        // Port-added: the outfit of each playable character (game/Outfits.h).
+        for (int c = 0; what == 1 && c < OUTFIT_CHAR_COUNT; ++c) {
+            SetValue("Outfits", outfit_config_key(c), outfit_config_value(c), lines, &count);
+        }
     }
 
     f = fopen(path, "w");
@@ -684,12 +821,17 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
 
 void ConfigFile_Save(void)
 {
-    SaveKeys(FALSE, 0, 0);
+    SaveKeys(0, 0, NULL);
 }
 
-void ConfigFile_SaveGameSettings(int gameMode, int regionJpn)
+void ConfigFile_SaveGameSettings(int gameMode, const char* localeId)
 {
-    SaveKeys(TRUE, gameMode, regionJpn);
+    SaveKeys(1, gameMode, localeId);
+}
+
+void ConfigFile_SaveSoundSettings(void)
+{
+    SaveKeys(2, 0, NULL);
 }
 
 void ConfigFile_SetHdTextures(int enabled)

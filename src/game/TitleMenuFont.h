@@ -14,10 +14,10 @@
 // OPTIONS chains the options state (GameOptions.h). The item lists and what
 // each one does live in TitleScreen.cpp; this file only turns text into art.
 //
-// The text comes from the bitmap font the asset migrator writes into the BASE
-// tree as Data/TITLEFNT.BIN (tools/asset_migrator/src/core/TitleFont.h). The
-// PC tab writes it; the Saturn tab used to write it into the SATURN overlay
-// instead, and a tree migrated that way is still read. When neither file is
+// The text comes from the bitmap font the Decomp Launcher writes into the BASE
+// tree as Data/TITLEFNT.BIN (its src/core/TitleFont.h). The
+// base game import writes it; the Saturn import used to write it into the SATURN
+// overlay instead, and a tree migrated that way is still read. When neither file is
 // there nothing here is used: the title keeps the art the release shipped with
 // (NEW GAME / LOAD GAME, plus a BATTLE GAME row built from the 8x14 font) and
 // has no OPTIONS item.
@@ -38,21 +38,24 @@ int title_font_load(void);
 // CLUT row, holding two strips per item - the text centred on the sheet's 256
 // columns, once dim and once bright:
 //
-//     item i, dim     rows i * 24      .. i * 24 + 11
-//     item i, bright  rows i * 24 + 12 .. i * 24 + 23
+//     item i, dim     rows i * 30      .. i * 30 + 14
+//     item i, bright  rows i * 30 + 15 .. i * 30 + 29
+//
+// The capitals start TITLE_FONT_LEAD rows down a strip; accents stand above.
 //
 // The title draws one strip per menu line, so a menu of any length fits on the
 // screen without a frame per cursor position. Returns the TIM's size, 0 when the
 // font is not loaded or there are more than TITLE_FONT_STRIP_MAX items.
-#define TITLE_FONT_STRIP_H      12
-#define TITLE_FONT_STRIP_PITCH  24
-#define TITLE_FONT_STRIP_MAX    10
+#define TITLE_FONT_LEAD         3
+#define TITLE_FONT_STRIP_H      15
+#define TITLE_FONT_STRIP_PITCH  30
+#define TITLE_FONT_STRIP_MAX    8
 unsigned int title_font_build_strips(unsigned char* out,
                                        const char* const* items, int count);
 
 // Loads the sheet title_font_build_strips just built as texture `texId` in
 // `slot` (LoadTexturePage). With HD textures on and a TrueType font in the HD
-// folder (HD/<USA|JPN>/Data/TITLEFNT.TTF; the migrator writes Archivo Black),
+// folder (HD/<USA|JPN>/Data/TITLEFNT.TTF; the launcher writes Archivo Black),
 // the upload gets an HD copy of the sheet drawn in it, at a scale fitted to the
 // desktop's height (the 4bpp sheet stays the logical texture); otherwise this
 // is LoadTexturePage alone and the menu is the bitmap font of TITLEFNT.BIN.

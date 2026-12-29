@@ -43,6 +43,9 @@ import struct
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from launcher_repo import CORE  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SATURN_SRC = os.path.join(REPO, 'src', 'game', 'saturn', 'SaturnBattle.cpp')
@@ -1534,13 +1537,13 @@ def check_start_flow():
 
 
 def check_battle_music(saturn_src):
-    """The arena BGM tables, against GAME5; the track names, against the migrator.
+    """The arena BGM tables, against GAME5; the track names, against the launcher.
 
     GAME5's BGM loader (0x0604C9F0) takes STAGE8's group from a per-room byte
     table at 0x0609ACCC and the channel bits from the one at 0x0609ACDC; group
     0x40 loads /SND/BATTLE.CDP (0x0604CA7E: cmp/eq #64). The port's two tables
     must be those bytes, and the files the game asks for must be the ones the
-    asset migrator writes (core/SaturnMusic.h kSaturnMusic).
+    launcher writes (core/SaturnMusic.h kSaturnMusic).
     """
     print('battle music (GAME5 0x%08X / 0x%08X)' % (ARENA_BGM_GROUP_ADDR, ARENA_BGM_STATE_ADDR))
     groups = port_table(saturn_src, 'kArenaBgmGroup')
@@ -1570,14 +1573,14 @@ def check_battle_music(saturn_src):
           'SATURN_BGM_GROUP_BATTLE is 0x40')
     m = re.search(r'kNames\[3\]\s*=\s*\{([^}]*)\}', saturn_src)
     names = re.findall(r'"([^"]+)"', m.group(1)) if m else []
-    music = open(os.path.join(REPO, 'tools', 'asset_migrator', 'src', 'core', 'SaturnMusic.h'),
+    music = open(os.path.join(CORE, 'SaturnMusic.h'),
                  encoding='utf-8', errors='replace').read()
     written = dict(((p, int(n)), name) for p, n, name in
                    re.findall(r'\{"([A-Z0-9]+\.CDP)", (\d), "([A-Za-z0-9_]+)"', music))
     check(names == [written.get(('BATTLE.CDP', 0)), written.get(('BATTLE.CDP', 1))],
-          'the game\'s group 0x40 names %s are the migrator\'s BATTLE.CDP songs 0/1' % names)
+          'the game\'s group 0x40 names %s are the launcher\'s BATTLE.CDP songs 0/1' % names)
     check(written.get(('BGM34B.CDP', 2)) == 'Bgm_24',
-          "the migrator exports BGM34B.CDP song 2 under the PC's name Bgm_24 (mandatory set)")
+          "the launcher exports BGM34B.CDP song 2 under the PC's name Bgm_24 (mandatory set)")
     name_body = re.search(r'const char\* saturn_battle_bgm_name\([^)]*\)\s*\{(.*?)\n\}',
                           saturn_src, re.S)
     # The Saturn's arena 15 plays the STOCK Tyrant theme (user play-test,
@@ -1615,22 +1618,19 @@ def check_jpn_results(saturn_src):
     labels and prompts BATTLE.BIN carries itself (+0x35000, +0x31EB0), which the
     USA module overwrote - and draws a 3D "BIO HAZARD" from an SGL model inside
     the module. Both modules hold the model; only the Japanese one calls the
-    draw. The port gates all three on the JPN tree, which is also what makes it
-    read SATURN_JPN.
+    draw. The port gates all three on a Japanese locale.
     """
     print('JPN results screens (Bio Hazard RANKING.PRG / BATTLE.BIN)')
     for name, want in (('SAT_JPN_LABELS_OFF', 0x35000), ('SAT_JPN_PROMPT_OFF', 0x31EB0),
                        ('SAT_JPN_PROMPT_PAL_OFF', 0x32EB0), ('SAT_LOGO_ROOT_JPN', 0x0603C18C)):
         m = re.search(r'#define\s+%s\s+(0x[0-9A-Fa-f]+)u?' % name, saturn_src)
         check(m is not None and int(m.group(1), 16) == want, '%s = 0x%X' % (name, want))
-    overlay = open(os.path.join(REPO, 'tools', 'asset_migrator', 'src', 'core',
-                                'SaturnOverlay.cpp'), encoding='utf-8').read()
-    jf = re.search(r'jpnFiles\[\]\s*=\s*\{([^}]*)\}', overlay)
-    check(jf is not None and '"RANKING.PRG"' in jf.group(1) and 'WAPON3' not in jf.group(1),
-          'the migrator copies RANKING.PRG (the logo) and no WAPON3.BIN for the JPN disc')
+    overlay = open(os.path.join(CORE, 'SaturnOverlay.cpp'), encoding='utf-8').read()
+    check(re.search(r'region == SaturnRegion::Jpn\) \{[^}]*"RANKING.PRG"', overlay) is not None,
+          'the launcher copies RANKING.PRG (the logo) from the JPN disc')
     asset = open(os.path.join(REPO, 'src', 'system', 'AssetPath.cpp'), encoding='utf-8').read()
-    check('"SATURN_JPN"' in asset and 's_assetIsJpn && _stricmp(mode, "SATURN")' in asset,
-          'the SATURN mode reads SATURN_JPN on the JPN tree')
+    check('SATURN_JPN' not in asset,
+          'every region\'s Saturn content is read from the one SATURN overlay')
 
     rk_jpn = os.path.join(JPN_MODULES, 'RANKING.PRG')
     rk_usa = module_path('RANKING.PRG')

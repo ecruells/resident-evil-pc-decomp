@@ -1,6 +1,6 @@
 // TitleMenuFont.cpp - the title menu's text in the original option typeface.
 // See TitleMenuFont.h. The font file layout is documented in
-// tools/asset_migrator/src/core/TitleFont.h.
+// the launcher's src/core/TitleFont.h.
 #include "TitleMenuFont.h"
 
 #include "../Globals.h"
@@ -10,6 +10,7 @@
 #include "../system/HdTextures.h"
 #include "../platform/platform.h"
 #include "HdText.h"
+#include "LocaleText.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -19,11 +20,12 @@
 // The font
 // ---------------------------------------------------------------------------
 #define FONT_FILE_MAX     16384        // TITLEFNT.BIN is ~3 KB
-#define FONT_MAX_GLYPH    128
+#define FONT_MAX_GLYPH    256         // ASCII and Latin-1
 
 struct TitleGlyph {
     const unsigned char* levels;       // width * height, 0 clear / 1 half / 2 full
     int width;
+    unsigned char mark;                // MARK_*, drawn in the rows above
 };
 
 static unsigned char s_fontFile[FONT_FILE_MAX];
@@ -42,6 +44,87 @@ static int font_read(void)
     if (!AssetBaseHasFile(-1, "Data/TITLEFNT.BIN")) return 0;
     const size_t n = LoadFile(GAME_DATA_ROOT "data\\titlefnt.bin", s_fontFile, 0x20);
     return (n != (size_t)-1 && n >= 8 && n <= FONT_FILE_MAX) ? (int)n : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Accented capitals and the narrow face (port-only). The font file has A-Z. The
+// French and German discs' accented letters are those with a mark in the rows
+// above: two rows of ink, one clear.
+// ---------------------------------------------------------------------------
+enum { MARK_NONE, MARK_GRAVE, MARK_ACUTE, MARK_HAT, MARK_DOTS };
+
+struct AccentedCapital {
+    unsigned char code;               // Latin-1
+    char base;
+    unsigned char mark;
+};
+static const AccentedCapital kAccented[] = {
+    { 0xC0, 'A', MARK_GRAVE }, { 0xC1, 'A', MARK_ACUTE }, { 0xC2, 'A', MARK_HAT }, { 0xC4, 'A', MARK_DOTS },
+    { 0xC7, 'C', MARK_NONE },         // no room for a cedilla
+    { 0xC8, 'E', MARK_GRAVE }, { 0xC9, 'E', MARK_ACUTE }, { 0xCA, 'E', MARK_HAT }, { 0xCB, 'E', MARK_DOTS },
+    { 0xCC, 'I', MARK_GRAVE }, { 0xCD, 'I', MARK_ACUTE }, { 0xCE, 'I', MARK_HAT }, { 0xCF, 'I', MARK_DOTS },
+    { 0xD1, 'N', MARK_HAT },
+    { 0xD2, 'O', MARK_GRAVE }, { 0xD3, 'O', MARK_ACUTE }, { 0xD4, 'O', MARK_HAT }, { 0xD6, 'O', MARK_DOTS },
+    { 0xD9, 'U', MARK_GRAVE }, { 0xDA, 'U', MARK_ACUTE }, { 0xDB, 'U', MARK_HAT }, { 0xDC, 'U', MARK_DOTS },
+};
+
+static void build_accented(void)
+{
+    for (size_t i = 0; i < sizeof(kAccented) / sizeof(kAccented[0]); i++) {
+        s_glyphs[kAccented[i].code] = s_glyphs[(unsigned char)kAccented[i].base];
+        s_glyphs[kAccented[i].code].mark = kAccented[i].mark;
+    }
+}
+
+// The press-a-button line is set narrower than the menu on every disc, and in
+// the menu's letters the German one would not fit the sheet. Its letters are
+// the menu's with columns taken out, those most like the one beside them.
+#define NARROW_DROP      3
+#define NARROW_MAX_W     16
+static unsigned char s_narrowPixels[26][NARROW_MAX_W * TITLE_FONT_STRIP_H];
+static TitleGlyph    s_narrow[FONT_MAX_GLYPH];
+
+static const TitleGlyph* narrow_face(void) { return s_narrow; }
+
+static void build_narrow(int height)
+{
+    memcpy(s_narrow, s_glyphs, sizeof(s_narrow));
+    for (int c = 'A'; c <= 'Z'; c++) {
+        const TitleGlyph& g = s_glyphs[c];
+        if (g.levels == NULL || g.width <= 2 * NARROW_DROP || g.width > NARROW_MAX_W) continue;
+        int drop[NARROW_MAX_W] = { 0 };
+        for (int n = 0; n < NARROW_DROP; n++) {
+            int best = 1, bestCost = 1 << 30;
+            for (int x = 1; x < g.width - 1; x++) {
+                if (drop[x]) continue;
+                int cost = 0;
+                for (int y = 0; y < height; y++) {
+                    cost += 2 * abs((int)g.levels[y * g.width + x] - (int)g.levels[y * g.width + x - 1]);
+                }
+                // Spread them, so no stem loses more than the others.
+                if (drop[x - 1] || drop[x + 1]) cost += 8;
+                if (cost < bestCost) {
+                    best = x;
+                    bestCost = cost;
+                }
+            }
+            drop[best] = 1;
+        }
+        unsigned char* out = s_narrowPixels[c - 'A'];
+        const int w = g.width - NARROW_DROP;
+        for (int y = 0; y < height; y++) {
+            int to = 0;
+            for (int x = 0; x < g.width; x++) {
+                if (!drop[x]) out[y * w + to++] = g.levels[y * g.width + x];
+            }
+        }
+        s_narrow[c].levels = out;
+        s_narrow[c].width = w;
+    }
+    for (size_t i = 0; i < sizeof(kAccented) / sizeof(kAccented[0]); i++) {
+        s_narrow[kAccented[i].code] = s_narrow[(unsigned char)kAccented[i].base];
+        s_narrow[kAccented[i].code].mark = kAccented[i].mark;
+    }
 }
 
 void title_font_forget(void)
@@ -73,7 +156,7 @@ int title_font_load(void)
 
     if (n == 0) {
         dbg_printf("[TITLE] titlefnt.bin not available - the title keeps its own rows "
-                   "and has no OPTIONS item (re-run the asset migrator's PC tab)\n");
+                   "and has no OPTIONS item (install the base game with the launcher)\n");
         return 0;
     }
     if (memcmp(s_fontFile, "TFNT", 4) != 0) return 0;
@@ -97,6 +180,8 @@ int title_font_load(void)
     }
     if (pos != (size_t)n) return 0;
 
+    build_accented();
+    build_narrow(height);
     s_fontHeight = height;
     s_fontSpacing = s_fontFile[5];
     s_fontSpaceAdvance = s_fontFile[6];
@@ -104,18 +189,39 @@ int title_font_load(void)
     return 1;
 }
 
-static int text_width(const char* text)
+#define SHEET_W       256
+#define SHEET_FIT     248      // the widest line, a little clear of the edges
+
+static int text_width_at(const char* text, int tight, const TitleGlyph* face)
 {
     int w = 0;
     for (int i = 0; text[i] != '\0'; i++) {
         const unsigned char c = (unsigned char)text[i];
-        if (c == ' ' || c >= FONT_MAX_GLYPH || s_glyphs[c].levels == NULL) {
-            w += s_fontSpaceAdvance;
+        if (c == ' ' || face[c].levels == NULL) {
+            w += s_fontSpaceAdvance - 3 * tight;
         } else {
-            w += s_glyphs[c].width + s_fontSpacing;
+            w += face[c].width + s_fontSpacing - tight;
         }
     }
-    return w > 0 ? w - s_fontSpacing : 0;
+    return w > 0 ? w - (s_fontSpacing - tight) : 0;
+}
+
+
+// How much closer a line's letters stand than the menu's: 0 when it fits as it
+// is, 1 at least in the narrow face, as on the discs.
+static int text_tight(const char* text, const TitleGlyph* face = s_glyphs)
+{
+    int tight = (face == narrow_face()) ? 1 : 0;
+    while (tight < s_fontSpacing - 1 && 3 * (tight + 1) < s_fontSpaceAdvance &&
+           text_width_at(text, tight, face) > SHEET_FIT) {
+        tight++;
+    }
+    return tight;
+}
+
+static int text_width(const char* text, const TitleGlyph* face = s_glyphs)
+{
+    return text_width_at(text, text_tight(text, face), face);
 }
 
 // ---------------------------------------------------------------------------
@@ -123,7 +229,6 @@ static int text_width(const char* text)
 // nibble). `bright` text is palette index 1 with index 2 on its half-tone
 // corners; dim text is index 2 alone.
 // ---------------------------------------------------------------------------
-#define SHEET_W       256
 #define SHEET_STRIDE  128
 #define SHEET_H       256
 
@@ -139,30 +244,49 @@ static void put_pixel(unsigned char* pix, int x, int y, int index)
     else       *b = (unsigned char)((*b & 0xF0) | index);
 }
 
-static void draw_text(unsigned char* pix, int y, const char* text, int bright)
+static void draw_text(unsigned char* pix, int y, const char* text, int bright,
+                      int brightIndex = 1, const TitleGlyph* face = s_glyphs)
 {
-    int x = (SHEET_W - text_width(text)) / 2;
+    const int tight = text_tight(text, face);
+    const int solid = bright ? brightIndex : 2;
+    int x = (SHEET_W - text_width(text, face)) / 2;
     if (y < 0 || y + s_fontHeight > SHEET_H) return;
     for (int i = 0; text[i] != '\0'; i++) {
         const unsigned char c = (unsigned char)text[i];
-        if (c == ' ' || c >= FONT_MAX_GLYPH || s_glyphs[c].levels == NULL) {
-            x += s_fontSpaceAdvance;
+        if (c == ' ' || face[c].levels == NULL) {
+            x += s_fontSpaceAdvance - 3 * tight;
             continue;
         }
-        const TitleGlyph& g = s_glyphs[c];
+        const TitleGlyph& g = face[c];
+        if (g.mark != MARK_NONE && y >= TITLE_FONT_LEAD) {
+            // Column offsets from the letter's middle, on the two rows.
+            static const signed char kMarks[][2][4] = {
+                { { 0, 0, 0, 0 }, { 0, 0, 0, 0 } },
+                { { -3, -2, -1, -1 }, { -1, 0, 1, 1 } },     // grave
+                { { 0, 1, 2, 2 }, { -2, -1, 0, 0 } },        // acute
+                { { -1, 0, 0, 0 }, { -3, -2, 1, 2 } },       // hat
+                { { -4, -3, 2, 3 }, { -4, -3, 2, 3 } },      // dots
+            };
+            for (int my = 0; my < 2; my++) {
+                for (int k = 0; k < 4; k++) {
+                    const int px = x + g.width / 2 + kMarks[g.mark][my][k];
+                    if (px >= 0 && px < SHEET_W) put_pixel(pix, px, y - TITLE_FONT_LEAD + my, solid);
+                }
+            }
+        }
         for (int gy = 0; gy < s_fontHeight; gy++) {
             for (int gx = 0; gx < g.width; gx++) {
                 const int level = g.levels[gy * g.width + gx];
                 if (level == 0) continue;
                 int index;
-                if (bright) index = (level == 2) ? 1 : 2;
+                if (bright) index = (level == 2) ? brightIndex : 2;
                 else        index = (level == 2) ? 2 : 0;
                 if (index != 0 && x + gx >= 0 && x + gx < SHEET_W) {
                     put_pixel(pix, x + gx, y + gy, index);
                 }
             }
         }
-        x += g.width + s_fontSpacing;
+        x += g.width + s_fontSpacing - tight;
     }
 }
 
@@ -199,8 +323,8 @@ unsigned int title_font_build_strips(unsigned char* out,
 
     for (int i = 0; i < count; i++) {
         const int y = i * TITLE_FONT_STRIP_PITCH;
-        draw_text(p, y, items[i], 0);
-        draw_text(p, y + TITLE_FONT_STRIP_H, items[i], 1);
+        draw_text(p, y + TITLE_FONT_LEAD, items[i], 0);
+        draw_text(p, y + TITLE_FONT_STRIP_H + TITLE_FONT_LEAD, items[i], 1);
     }
     s_stripItems = items;
     s_stripCount = count;
@@ -252,6 +376,7 @@ static int hd_layout(const HdFont* font, const char* text, float centreX, float 
                      float size, int scale, HdPlaced* out, int* top, int* bottom)
 {
     int n = 0;
+    const int tight = text_tight(text);
     float x = centreX - (float)text_width(text) * 0.5f;
     const float centre = centreX * (float)scale;
     *top = 0;
@@ -259,7 +384,7 @@ static int hd_layout(const HdFont* font, const char* text, float centreX, float 
     for (int i = 0; text[i] != '\0'; i++) {
         const unsigned char c = (unsigned char)text[i];
         if (c == ' ' || c >= FONT_MAX_GLYPH || s_glyphs[c].levels == NULL) {
-            x += (float)s_fontSpaceAdvance;
+            x += (float)(s_fontSpaceAdvance - 3 * tight);
             continue;
         }
         const int g = HdFont_Glyph(font, c);
@@ -274,14 +399,14 @@ static int hd_layout(const HdFont* font, const char* text, float centreX, float 
             if (n == 0 || y0 < *bottom) *bottom = y0;
             n++;
         }
-        x += (float)(s_glyphs[c].width + s_fontSpacing);
+        x += (float)(s_glyphs[c].width + s_fontSpacing - tight);
     }
     return n;
 }
 
 // Draws `text` in the title font into the HD sheet as alpha over `colour`: the
-// line whose bitmap capitals stand on sheet rows y .. y + 10, in a band of
-// `rows` sheet rows from y, centred on column `centreX`. `cov` is scratch for
+// line whose bitmap capitals stand TITLE_FONT_LEAD rows down a band of `rows`
+// sheet rows from y (the lead has room for accents), centred on column `centreX`. `cov` is scratch for
 // the band (sheetW * rows * scale bytes). The band is first cleared to `colour`
 // (alpha 0); 0 leaves the sheet untouched.
 static int hd_draw_text(const HdFont* font, unsigned int* sheet, int sheetW, int sheetH,
@@ -301,7 +426,7 @@ static int hd_draw_text(const HdFont* font, unsigned int* sheet, int sheetW, int
     // The capitals sit centred on the bitmap's 11 rows. Round letters overshoot
     // the cap line (Archivo Black's O by a fifth of a row): a line whose ink
     // would leave the band drops down, as far as its descenders allow.
-    const float centred = ((float)capPx + capHd) * 0.5f;
+    const float centred = (float)(TITLE_FONT_LEAD * scale) + ((float)capPx + capHd) * 0.5f;
     float base = centred;
     const float ascent = (float)top * fs;
     const float descent = -(float)bottom * fs;
@@ -405,50 +530,72 @@ struct TitleSheetLine {
     unsigned char rows;      // its rows, descenders included
     unsigned char narrow;    // 1 = the 8x8 font (copyright), 0 = the title font
     const char* text;        // Latin-1: 0xA9 is the copyright sign
+    const char* key;         // the locale's words for it, in globals/title.json
 };
 
 static const char kCopyrightUsa[] = "\xA9" "CAPCOM CO.,LTD.1996,1997 ALL RIGHTS RESERVED.";
+static const char kCopyrightTwo1[] = "\xA9" "CAPCOM CO.,LTD.1996,1997,";
+static const char kCopyrightTwo2[] = "\xA9" "CAPCOM U.S.A.,INC.1996, 97 ALL RIGHTS RESERVED.";
 static const char kCopyrightDc1[] = "\xA9" "CAPCOM CO.,LTD.1996,1997";
 static const char kCopyrightDc2[] = "\xA9" "CAPCOM U.S.A.,INC.1996,1997 ALL RIGHTS RESERVED.";
 
 // data\t_start.tim / data\t_press.tim: PRESS ..., then the NEW GAME and LOAD
 // GAME frames, each with its copyright line.
 static const TitleSheetLine kSheetUsaStart[] = {
-    {   5, 11, 0, "PRESS START BUTTON" }, {  32, 9, 1, kCopyrightUsa },
-    {  84, 11, 0, "NEW GAME" },  { 102, 11, 0, "LOAD GAME" }, { 131, 9, 1, kCopyrightUsa },
-    { 176, 11, 0, "NEW GAME" },  { 194, 11, 0, "LOAD GAME" }, { 223, 9, 1, kCopyrightUsa },
+    {   5, 11, 0, "PRESS START BUTTON", "press_start" }, {  32, 9, 1, kCopyrightUsa, NULL },
+    {  84, 11, 0, "NEW GAME", "new_game" },  { 102, 11, 0, "LOAD GAME", "load_game" }, { 131, 9, 1, kCopyrightUsa, NULL },
+    { 176, 11, 0, "NEW GAME", "new_game" },  { 194, 11, 0, "LOAD GAME", "load_game" }, { 223, 9, 1, kCopyrightUsa, NULL },
 };
 static const TitleSheetLine kSheetUsaPress[] = {
-    {   5, 11, 0, "PRESS ANY BUTTON" }, {  32, 9, 1, kCopyrightUsa },
-    {  84, 11, 0, "NEW GAME" },  { 102, 11, 0, "LOAD GAME" }, { 131, 9, 1, kCopyrightUsa },
-    { 176, 11, 0, "NEW GAME" },  { 194, 11, 0, "LOAD GAME" }, { 223, 9, 1, kCopyrightUsa },
+    {   5, 11, 0, "PRESS ANY BUTTON", "press_any" }, {  32, 9, 1, kCopyrightUsa, NULL },
+    {  84, 11, 0, "NEW GAME", "new_game" },  { 102, 11, 0, "LOAD GAME", "load_game" }, { 131, 9, 1, kCopyrightUsa, NULL },
+    { 176, 11, 0, "NEW GAME", "new_game" },  { 194, 11, 0, "LOAD GAME", "load_game" }, { 223, 9, 1, kCopyrightUsa, NULL },
+};
+// The same sheets of the releases that print the copyright on two lines.
+static const TitleSheetLine kSheetTwoStart[] = {
+    {   5, 11, 0, "PRESS START BUTTON", "press_start" }, {  32, 9, 1, kCopyrightTwo1, NULL }, {  44, 9, 1, kCopyrightTwo2, NULL },
+    {  84, 11, 0, "NEW GAME", "new_game" },  { 102, 11, 0, "LOAD GAME", "load_game" },
+    { 131, 9, 1, kCopyrightTwo1, NULL }, { 143, 9, 1, kCopyrightTwo2, NULL },
+    { 176, 11, 0, "NEW GAME", "new_game" },  { 194, 11, 0, "LOAD GAME", "load_game" },
+    { 223, 9, 1, kCopyrightTwo1, NULL }, { 235, 9, 1, kCopyrightTwo2, NULL },
+};
+static const TitleSheetLine kSheetTwoPress[] = {
+    {   5, 11, 0, "PRESS ANY BUTTON", "press_any" }, {  32, 9, 1, kCopyrightTwo1, NULL }, {  44, 9, 1, kCopyrightTwo2, NULL },
+    {  84, 11, 0, "NEW GAME", "new_game" },  { 102, 11, 0, "LOAD GAME", "load_game" },
+    { 131, 9, 1, kCopyrightTwo1, NULL }, { 143, 9, 1, kCopyrightTwo2, NULL },
+    { 176, 11, 0, "NEW GAME", "new_game" },  { 194, 11, 0, "LOAD GAME", "load_game" },
+    { 223, 9, 1, kCopyrightTwo1, NULL }, { 235, 9, 1, kCopyrightTwo2, NULL },
 };
 // The Director's Cut's page A (TitleScreen.cpp dc_title_build_page): cells 0-2
 // of data\bt367oab.tim, 80 rows each.
 static const TitleSheetLine kSheetDcMain[] = {
-    {  23, 11, 0, "PRESS ANY BUTTON" }, {  52, 9, 1, kCopyrightDc1 }, { 62, 9, 1, kCopyrightDc2 },
-    {  91, 11, 0, "NEW GAME" },  { 109, 11, 0, "LOAD GAME" },
-    { 171, 11, 0, "NEW GAME" },  { 189, 11, 0, "LOAD GAME" },
+    {  23, 11, 0, "PRESS ANY BUTTON", "press_any" }, {  52, 9, 1, kCopyrightDc1, NULL }, { 62, 9, 1, kCopyrightDc2, NULL },
+    {  91, 11, 0, "NEW GAME", "new_game" },  { 109, 11, 0, "LOAD GAME", "load_game" },
+    { 171, 11, 0, "NEW GAME", "new_game" },  { 189, 11, 0, "LOAD GAME", "load_game" },
 };
 // Its page B: cells 3-6, cropped to 64 rows - the difficulty submenu, one cell
 // per highlighted entry (the last is ADVANCED held, in green).
 static const TitleSheetLine kSheetDcDifficulty[] = {
-    {   8, 11, 0, "STANDARD" }, {  24, 11, 0, "TRAINING" }, {  40, 11, 0, "ADVANCED" },
-    {  72, 11, 0, "STANDARD" }, {  88, 11, 0, "TRAINING" }, { 104, 11, 0, "ADVANCED" },
-    { 136, 11, 0, "STANDARD" }, { 152, 11, 0, "TRAINING" }, { 168, 11, 0, "ADVANCED" },
-    { 200, 11, 0, "STANDARD" }, { 216, 11, 0, "TRAINING" }, { 232, 11, 0, "ADVANCED" },
+    {   8, 11, 0, "STANDARD", "standard" }, {  24, 11, 0, "TRAINING", "training" }, {  40, 11, 0, "ADVANCED", "advanced" },
+    {  72, 11, 0, "STANDARD", "standard" }, {  88, 11, 0, "TRAINING", "training" }, { 104, 11, 0, "ADVANCED", "advanced" },
+    { 136, 11, 0, "STANDARD", "standard" }, { 152, 11, 0, "TRAINING", "training" }, { 168, 11, 0, "ADVANCED", "advanced" },
+    { 200, 11, 0, "STANDARD", "standard" }, { 216, 11, 0, "TRAINING", "training" }, { 232, 11, 0, "ADVANCED", "advanced" },
 };
 
 struct TitleSheet {
     const TitleSheetLine* lines;
     int count;
+    const TitleSheetLine* altLines;   // another release's layout, or NULL
+    int altCount;
 };
 
 static const TitleSheet kTitleSheets[TITLE_FONT_SHEET_COUNT] = {
-    { kSheetUsaStart,     (int)(sizeof(kSheetUsaStart) / sizeof(kSheetUsaStart[0])) },
-    { kSheetUsaPress,     (int)(sizeof(kSheetUsaPress) / sizeof(kSheetUsaPress[0])) },
-    { kSheetDcMain,       (int)(sizeof(kSheetDcMain) / sizeof(kSheetDcMain[0])) },
-    { kSheetDcDifficulty, (int)(sizeof(kSheetDcDifficulty) / sizeof(kSheetDcDifficulty[0])) },
+    { kSheetUsaStart,     (int)(sizeof(kSheetUsaStart) / sizeof(kSheetUsaStart[0])),
+      kSheetTwoStart,     (int)(sizeof(kSheetTwoStart) / sizeof(kSheetTwoStart[0])) },
+    { kSheetUsaPress,     (int)(sizeof(kSheetUsaPress) / sizeof(kSheetUsaPress[0])),
+      kSheetTwoPress,     (int)(sizeof(kSheetTwoPress) / sizeof(kSheetTwoPress[0])) },
+    { kSheetDcMain,       (int)(sizeof(kSheetDcMain) / sizeof(kSheetDcMain[0])), NULL, 0 },
+    { kSheetDcDifficulty, (int)(sizeof(kSheetDcDifficulty) / sizeof(kSheetDcDifficulty[0])), NULL, 0 },
 };
 
 // The copyright line: `text` in the 8x8 HD font, laid out as the art's line -
@@ -502,6 +649,73 @@ static int hd_draw_copyright(const HdFont* font, int sheetW, int rows, float ink
     return 1;
 }
 
+// The words a sheet line shows: the locale's, else the release's.
+static const char* sheet_line_text(const TitleSheetLine& line)
+{
+    const char* t = (line.key != NULL) ? LocaleText_UiLatin1("title", line.key) : NULL;
+    return (t != NULL && t[0] != '\0') ? t : line.text;
+}
+
+// Port-only: the locale's words in place of the sheet's own, in its 4bpp pixels
+// and in the original typeface, each line in the colour its art has. This is
+// also what translates a sheet with HD off. Lines the locale lacks keep their
+// art.
+static void localise_sheet(const TitleSheet& def, void* tim)
+{
+    unsigned char* t = (unsigned char*)tim;
+    if (s_fontState <= 0 || *(unsigned int*)t != 0x10 || *(unsigned int*)(t + 4) != 8) return;
+    unsigned char* image = t + 8 + *(unsigned int*)(t + 8);
+    const int w = *(unsigned short*)(image + 8) * 4;
+    const int h = *(unsigned short*)(image + 10);
+    unsigned char* pix = image + 12;
+    if (w != SHEET_W) return;
+    for (int k = 0; k < def.count; k++) {
+        const TitleSheetLine& line = def.lines[k];
+        const char* text = (line.key != NULL) ? LocaleText_UiLatin1("title", line.key) : NULL;
+        if (text == NULL || text[0] == '\0' || line.top + s_fontHeight > h) continue;
+        const TitleGlyph* face = strncmp(line.key, "press", 5) == 0 ? s_narrow : s_glyphs;
+        if (text_width(text, face) > SHEET_W) {
+            dbg_printf("[TITLE] globals/title.json %s is wider than the sheet\n", line.key);
+            continue;
+        }
+        // Its colour is the index most of the ink has; a release's own accents
+        // go with the line.
+        int counts[16] = { 0 };
+        const int first = line.top - TITLE_FONT_LEAD;
+        for (int y = first; y < line.top + line.rows && y < h; y++) {
+            for (int x = 0; x < SHEET_STRIDE; x++) {
+                const unsigned char b = pix[y * SHEET_STRIDE + x];
+                counts[b & 0xF]++;
+                counts[b >> 4]++;
+            }
+            memset(pix + y * SHEET_STRIDE, 0, SHEET_STRIDE);
+        }
+        int colour = 1;
+        for (int i = 2; i < 16; i++) {
+            if (counts[i] > counts[colour]) colour = i;
+        }
+        draw_text(pix, line.top, text, colour != 2, colour, face);
+    }
+}
+
+// Whether every inked row of the sheet is inside one of `lines`.
+static int sheet_ink_listed(const unsigned int* low, int w, int h,
+                            const TitleSheetLine* lines, int count)
+{
+    for (int y = 0; y < h; y++) {
+        int inked = 0;
+        for (int x = 0; x < w && !inked; x++) inked = (low[y * w + x] >> 24) != 0;
+        if (!inked) continue;
+        int listed = 0;
+        for (int k = 0; k < count && !listed; k++) {
+            listed = y >= lines[k].top - (lines[k].narrow ? 0 : TITLE_FONT_LEAD) &&
+                     y < lines[k].top + lines[k].rows;
+        }
+        if (!listed) return 0;
+    }
+    return 1;
+}
+
 void title_font_load_sheet(int sheet, void* tim, short texId, short pageOffset,
                              int slot, int unused, short posX, short posY,
                              unsigned int flags)
@@ -516,27 +730,25 @@ void title_font_load_sheet(int sheet, void* tim, short texId, short pageOffset,
     const HdFont* black = title_hd_font();
     const HdFont* narrow = HdFont_Text();
     const TitleSheet* def = (sheet >= 0 && sheet < TITLE_FONT_SHEET_COUNT) ? &kTitleSheets[sheet] : NULL;
+    if (tim != NULL && def != NULL) localise_sheet(*def, tim);
     if (tim != NULL && def != NULL && (black != NULL || narrow != NULL)) {
         low = (unsigned int*)malloc(sizeof(unsigned int) * SHEET_W * SHEET_H);
     }
     if (low != NULL && HdText_Tim4ToRgba(tim, low, SHEET_W * SHEET_H, &w, &h) && w == SHEET_W) {
         // The ink must be where the table has it.
-        int ok = 1;
-        for (int y = 0; y < h && ok; y++) {
-            int inked = 0;
-            for (int x = 0; x < w && !inked; x++) inked = (low[y * w + x] >> 24) != 0;
-            if (!inked) continue;
-            int listed = 0;
-            for (int k = 0; k < def->count && !listed; k++) {
-                listed = y >= def->lines[k].top && y < def->lines[k].top + def->lines[k].rows;
-            }
-            ok = listed;
+        const TitleSheetLine* lines = def->lines;
+        int lineCount = def->count;
+        int ok = sheet_ink_listed(low, w, h, lines, lineCount);
+        if (!ok && def->altLines != NULL) {
+            lines = def->altLines;
+            lineCount = def->altCount;
+            ok = sheet_ink_listed(low, w, h, lines, lineCount);
         }
         if (!ok) dbg_printf("[TITLE] sheet %d is not laid out as expected - it keeps its art\n", sheet);
         if (ok) {
             scale = HdText_Scale();
             hd = (unsigned int*)malloc(sizeof(unsigned int) * (size_t)(w * scale) * (size_t)(h * scale));
-            cov = (unsigned char*)malloc((size_t)(w * scale) * (size_t)(12 * scale));
+            cov = (unsigned char*)malloc((size_t)(w * scale) * (size_t)((12 + TITLE_FONT_LEAD) * scale));
         }
         if (hd != NULL && cov != NULL) {
             const int hdW = w * scale, hdH = h * scale;
@@ -546,8 +758,8 @@ void title_font_load_sheet(int sheet, void* tim, short texId, short pageOffset,
                 unsigned int* dst = hd + (size_t)y * (size_t)hdW;
                 for (int x = 0; x < hdW; x++) dst[x] = src[x / scale];
             }
-            for (int k = 0; k < def->count; k++) {
-                const TitleSheetLine& line = def->lines[k];
+            for (int k = 0; k < lineCount; k++) {
+                const TitleSheetLine& line = lines[k];
                 if (line.top + line.rows > h || line.rows > 12) continue;
                 // Where the art inks the line, and in what colour (its most
                 // common one; the rest are its half-tone edges).
@@ -579,8 +791,9 @@ void title_font_load_sheet(int sheet, void* tim, short texId, short pageOffset,
                 const HdFont* font = line.narrow ? narrow : black;
                 if (font == NULL) continue;
                 if (!line.narrow) {
-                    if (hd_draw_text(font, hd, hdW, hdH, line.top, line.rows,
-                                     (float)(inkL + inkR + 1) * 0.5f, line.text, colour, scale, cov)) {
+                    if (hd_draw_text(font, hd, hdW, hdH, line.top - TITLE_FONT_LEAD,
+                                     line.rows + TITLE_FONT_LEAD,
+                                     (float)(inkL + inkR + 1) * 0.5f, sheet_line_text(line), colour, scale, cov)) {
                         drawn++;
                     }
                     continue;

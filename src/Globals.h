@@ -147,7 +147,6 @@ extern BOOL          g_isSideWinderConnected;          // 0x004d46b0
 // with the one-shot above (see docs); the title screen, character select,
 // save/load screen and the joystick remap-table selection all mean this one.
 extern BOOL          g_bPadConnected;
-extern const DWORD   g_JoyRemapTblLegacyJoyDefault[32];
 extern BYTE          g_InstallFlagData;
 extern int           g_InstallFlagDataLoaded;
 // The registry pair. LoadInstallationConfiguration reads "Play Number" into
@@ -481,6 +480,31 @@ extern bool          g_bPs1FmvSubtitles;      // [Game] Ps1FmvSubtitles
 // and DMF/DME. Off by default, so the original's masks are what ship.
 extern bool          g_bSkipUnskippableFmv;    // [Game] SkipUnskippableFmv
 
+// Port-added: the Director's Cut - Dual Shock Ver. (SLUS_007.47) features and
+// the audio settings its options screen has. All of them work in every mode;
+// the Dual Shock assets themselves come from the Decomp Launcher's import
+// (docs/DUALSHOCK_VERSION.md).
+//   [Sound] Soundtrack      - ORIGINAL, DUALSHOCK or SATURN: play
+//                             <tree>/Sound/alt/<name>/<file> in place of
+//                             Sound/<file> (SOUNDTRACK_*)
+//   [Sound] DualShockMovies - play <tree>/Movie/DUALSHOCK/<name>.mp4 in place of
+//                             the movie (the re-scored FMVs)
+//   [Sound] Mono            - mix every sound down to mono (the PS1 MONAURAL)
+//   [Sound] BgmVolume / SeVolume - 0..10, 10 = as the game sets it
+//   [Input] AnalogStick     - PAD_ANALOG_* (how the left stick moves the player)
+//   [Input] Vibration       - rumble on a pad that has motors
+#include "marni/PadAnalog.h"
+enum { SOUNDTRACK_ORIGINAL, SOUNDTRACK_DUALSHOCK, SOUNDTRACK_SATURN, SOUNDTRACK_COUNT };
+extern const char* const g_soundtrackNames[SOUNDTRACK_COUNT];   // folder and config names
+extern int           g_iSoundtrack;
+extern bool          g_bDualShockMovies;
+extern bool          g_bAudioMono;
+extern int           g_iBgmVolume;
+extern int           g_iSeVolume;
+#define AUDIO_VOLUME_MAX 10
+extern int           g_iPadAnalogMode;       // PAD_ANALOG_*, marni/PadAnalog.h
+extern bool          g_bVibration;
+
 // Port-added: force the Saturn's Battle Game title item on, without having
 // cleared a game first. The Saturn gates that item on one flag - save byte 0xBF,
 // raised by any ending (ENDING.PRG 0x0602DC28) or by the port-2 X+Y+Z+Start
@@ -571,14 +595,14 @@ extern int           g_DcDifficulty;           // DC_DIFFICULTY_*
 // gate - the Japanese rules, like the JPN PC release
 // (docs/WESTERN_DIFFICULTY.md, tools/verify_western_difficulty.py).
 extern bool          g_bWesternDifficultyOption;   // [Game] WesternDifficulty
-extern "C" int       GetAssetVersion(void);        // system/AssetPath.h
+extern "C" int       Locale_IsJapanese(void);      // system/Locale.h
 static inline bool western_difficulty(void)
 {
     if (g_bDcMode) {
         return g_bWesternDifficultyOption && g_DcDifficulty != DC_DIFFICULTY_TRAINING;
     }
     return g_bWesternDifficultyOption
-        || (g_bSaturnMode && GetAssetVersion() == 0);
+        || (g_bSaturnMode && !Locale_IsJapanese());
 }
 
 // Port-added. Whether Jill has to use ink ribbons like Chris. The PC release's
@@ -1794,12 +1818,22 @@ extern DWORD        g_effectAnimData[425];              // 0x00bf0b1c - per-type
 // `first` like the originals', but the multi-page TIM behind it runs 160-193 KB.
 // The guard is sized for 256 KB of spill so the largest of them (228,740 B, i.e.
 // ~120 KB past the pair) cannot reach whatever the linker put next.
+//
+// Outfits (game/Outfits.h) can have more polygons than any original model. What
+// must survive the load is everything up to the texture, plus the joints written
+// over the texture's start, and `second` is overwritten right after it - so the
+// port makes `first` larger than the original's 52224 bytes. Nothing addresses
+// `second` through `first`.
+#define PLAYER_MODEL_BUFFER    0x40000
+#define PLAYER_MODEL_MAX_FILE  0x80000   // first + second + spillGuard hold it
+#define PLAYER_MODEL_JOINTS    15        // what every player model has
+#define PLAYER_MODEL_ANIMS     35
 struct EntityModelStorage {
-    BYTE first[52224];    // 0x00bf11c0
+    BYTE first[PLAYER_MODEL_BUFFER];    // 0x00bf11c0
     BYTE second[56320];   // 0x00bfddc0
     BYTE spillGuard[262144]; // not part of the original layout - see above
 };
-extern BYTE (&g_entityModelBuffer)[52224];
+extern BYTE (&g_entityModelBuffer)[PLAYER_MODEL_BUFFER];
 extern BYTE (&g_entityModelBuffer2)[56320];
 
 // 0x00c0b9c0
@@ -1872,7 +1906,13 @@ void characterSelectionScreen(void);
 
 // --- Print text / primitives ---
 void PrintText8x8(short x, short y, unsigned char color, char shadow);
+// Port-added: the same look over UTF-8 from the 8x8 Unicode font (game/Font8U.h).
+void PrintText8x8U(short x, short y, unsigned char color, char shadow, const char* utf8);
 void PrintText8x14(short x, short y, unsigned char color, char flags);
+// Port-added: PrintText8x14's look (colour byte, shadow flag) over glyph bytes
+// in PrintFormattedText's encoding, for locale text (LocaleText.h).
+void PrintText8x14Glyphs(short x, short y, unsigned char color, char flags,
+                         const unsigned char* data);
 void PrintTextFormatted(short x, short y, unsigned char color, const unsigned char* data);
 void PrintFormattedText(short x, short y, unsigned char color, const unsigned char* data);
 void draw_rect(RectDrawDesc* rect, int blend, int flags);
@@ -1900,9 +1940,11 @@ DWORD PlayerPad_Update(void);
 DWORD ReadPadBoth(void);
 DWORD JoyToPSX(DWORD pcMask, int player);
 void  InitInputKeyBindings(void);
-// Replaces g_JoyRemapTbl[1] with the port's pad defaults, but only when the
-// table is empty or still the untouched original layout. Safe to call often.
-void  InstallPadDefaultBindings(void);
+// Port addition: the keys that turn (right, left) and zoom (in, out) an examined
+// item, in four g_keyBindingData slots that do nothing in the original.
+#define ITEM_KEY_SLOT  14
+#define ITEM_KEY_COUNT 4
+extern int g_padRunOnly;   // port addition: raw 0x40 is the pad's run button, not cancel
 int   read_sidewinder_pad(void);
 void  OnKeyDown(HWND hwnd, WPARAM wparam);
 
@@ -2188,6 +2230,7 @@ int  Room_RdtLoadFailed(void);
 void update_room_bgm(void);
 void bgm_play_group_channel(unsigned char group, int ch);  // port-added, SoundSystem.cpp
 void bgm_stop_group(void);                                 // port-added, SoundSystem.cpp
+void bgm_reload_soundtrack(void);                          // port-added, SoundSystem.cpp
 void LoadHeldItemsImages(void);
 void load_room_bg(void);
 void load_room_bg_image(void);

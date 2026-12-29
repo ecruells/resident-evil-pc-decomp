@@ -11,7 +11,7 @@
 // which greyscales the line straight into the 24bpp framebuffer over the
 // decoded movie. The cue timing is therefore in the movie's own frames.
 //
-// tools/decode_jimaku.py (or the asset migrator) turns the disc's JIMAKU*.RGB
+// tools/decode_jimaku.py (or the Decomp Launcher) turns the disc's JIMAKU*.RGB
 // into one greyscale jimakuNN.png per set (see docs/PS1_FMV_SUBTITLES.md) and emits the cue tables baked into
 // Ps1FmvSubtitleData.h.
 
@@ -20,7 +20,11 @@ BOOL Ps1FmvSubtitles_IsEnabled(void);
 
 // Binds the subtitle track to an FMV. Only the prologue FMV carries one on
 // the JPN disc; FALSE leaves the module inert.
-BOOL Ps1FmvSubtitles_Begin(int fmvId);
+//
+// `durationMs` is the length of the movie file about to play (0 = unknown). A
+// locale's data/jimaku.json carries the timing for each cut of the prologue;
+// the one closest in length is used, the built-in Japanese one without it.
+BOOL Ps1FmvSubtitles_Begin(int fmvId, int durationMs);
 void Ps1FmvSubtitles_End(void);
 BOOL Ps1FmvSubtitles_IsActive(void);
 

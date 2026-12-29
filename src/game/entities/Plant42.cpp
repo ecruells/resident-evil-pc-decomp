@@ -35,6 +35,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include <cstring>
 #include <cstdlib>
 #include <cmath>
@@ -422,6 +423,8 @@ static void plant42_sweep_hit(void)
     g_animFrameIdSave = is_facing_toward_entity(&g_playerEntity) & 0xff;
     ENTITY->angle -= 0x400;
     g_playerEntity.isBeingAttackedFlag = 1;
+    // Port-added, Dual Shock Ver. STAGE4 0x8011d354: the vine sweep connects.
+    Vib_Large(5, 250, 4);
 
     int soundPos;
     unsigned char soundId;
@@ -991,6 +994,10 @@ static void plant42_behavior_grab_alt(void)
         g_plant42CaptureMatrix.t[1] = 0;
         g_plant42CaptureMatrix.t[2] = 700;
         Play3DSnd(2, 5, 0, joint_sound_pos(14));
+        // Port-added, Dual Shock Ver. STAGE4 0x8011f600: the vine seizes the player.
+        Vib_Large(8, 140, 0);
+        Vib_Large(8, 120, 20);
+        Vib_Large(12, 100, 35);
         // fall through
     case 4: {
         short t = p42_ticks();
@@ -1033,10 +1040,16 @@ static void plant42_behavior_suspend(void)
         ew(ENTITY, 0x16e) = 3;
         ew(ENTITY, 0x170) = 6;
         p42_step() = 1;
+        p42_ticks() = 0;                              // 0x8011fabc
     } else if (ENTITY->action_state != 1) {
         plant42_player_billboard();
         return;
     }
+
+    // Port-added, Dual Shock Ver. STAGE4 0x8011fb14: the held player feels the
+    // vine's pulse every 20 frames.
+    if (p42_ticks() % 20 == 0) Vib_Large(8, 80, 0);
+    p42_ticks() = (short)(p42_ticks() + 1);
 
     short t = p42_step();
     p42_step() = (short)(t - 1);
@@ -1246,6 +1259,10 @@ static void plant42_behavior_wither(void)
             if (body)  { ew(body, 0x7e) = 7; eu(body, 0x84) = 1; }
             if (roots) { eu(roots, 0x84) = 1; }
             Snd_em(7);
+            // Port-added, Dual Shock Ver. STAGE4 0x80120f54: the plant starts to wither.
+            Vib_Small(3, 0);
+            Vib_Large(30, 110, 0);
+            Vib_LargeRamp(80, 110, 0, 30);
         }
         // fall through
     case 1:
@@ -1275,6 +1292,8 @@ static void plant42_behavior_wither(void)
         if ((ENTITY->behavior_flags & 1) == 0) {
             if (body)  { ew(body, 0x7e) = 0xe; body->action_state = 3; }
             if (roots) { roots->action_state = 3; }
+            // Port-added, Dual Shock Ver. STAGE4 0x801211d4: it slumps.
+            Vib_Large(60, 70, 0);
         }
         // fall through
     case 5:
@@ -1413,6 +1432,7 @@ static void plant42_behavior_scd_flinch(void)
             g_animFrameIdSave = (unsigned int)(rand() % 5);
             Effect_CreateBillboard(0x0e, 3, 0, jw((int)g_animFrameIdSave), &g_playerPosScratch, 0);
             Effect_CreateBillboard(9, 0, 0, jw((int)g_animFrameIdSave), &g_playerPosScratch, 0);
+            Vib_Large(5, 110, 0);   // Port-added, Dual Shock Ver. STAGE4 0x80121ce8
             eub(ENTITY, 0x177) = 10;
         }
         ENTITY->action_state = (unsigned char)(ENTITY->action_state + (char)p42_anim(0, 0x40));
@@ -1424,6 +1444,7 @@ static void plant42_behavior_scd_flinch(void)
             g_animFrameIdSave = (unsigned int)(rand() % 5);
             Effect_CreateBillboard(0x0e, 3, 0, jw((int)g_animFrameIdSave), &g_playerPosScratch, 0);
             Effect_CreateBillboard(9, 0, 0, jw((int)g_animFrameIdSave), &g_playerPosScratch, 0);
+            Vib_Large(5, 110, 0);   // Port-added, Dual Shock Ver. STAGE4 0x80121f6c
         }
         ENTITY->action_state = (unsigned char)(ENTITY->action_state + (char)p42_anim(1, 0x40));
         return;
@@ -1472,6 +1493,9 @@ static void plant42_behavior_death(void)
             Snd_em(7);
             g_playerPosScratch = *reinterpret_cast<VECTOR*>(static_cast<uintptr_t>(g_deadMoveValue) + 0x14);
             Effect_CreateBillboard(0, 0x1b, 0, &ENTITY->scaMatrixData.localMatrix, &g_playerPosScratch, 0);
+            // Port-added, Dual Shock Ver. STAGE4 0x8012251c: the plant dies.
+            Vib_Small(1, 0);
+            Vib_Large(30, 70, 0);
         }
         Play3DSnd(2, 9, 0, joint_sound_pos(9));
         // fall through
@@ -2008,6 +2032,9 @@ static void plant42_body_fall(void)
         scd_model_tint_apply(-1, -1, 0, 0, 0x200, 8);
 
     if (199 < ei(ENTITY, 0x38)) {
+        // Port-added, Dual Shock Ver. STAGE4 0x8012604c: the body hits the ground.
+        Vib_Large(10, 150, 0);
+        Vib_LargeRamp(30, 150, 0, 10);
         ew(ENTITY, 0x78) -= 1;
         ei(ENTITY, 0x38) += (int)ew(ENTITY, 0x78) * -5;
         ENTITY->action_state = 2;

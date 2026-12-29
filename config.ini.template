@@ -48,6 +48,14 @@ Ps1EndingCredits=0
 ; staff rolls, DMF and DME) be skipped with the usual buttons like any other FMV.
 SkipUnskippableFmv=0
 
+[Outfits]
+; What each character wears in every game mode: the name of a folder in
+; Enemy/outfits/<chris|jill|rebecca>. default = the game decides, as in
+; each release. OPTIONS > BONUS and the launcher change these.
+Chris=default
+Jill=default
+Rebecca=default
+
 [Textures]
 ; 1 = use the high-resolution replacements in the HD/ folder beside USA/: a file
 ; HD/<hash>.webp is drawn in place of the texture whose pixels hash to that

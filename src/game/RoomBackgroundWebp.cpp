@@ -121,8 +121,8 @@ const char* room_hd_key_for(const char* pakPath, char* out, size_t outSize)
     return out;
 }
 
-// The rooms whose backgrounds the Saturn re-drew - the asset migrator's
-// kRoomBgs (tools/asset_migrator/src/core/SaturnOverlay.cpp): the Laboratory
+// The rooms whose backgrounds the Saturn re-drew - the importer's
+// kRoomBgs (launcher, src/core/SaturnOverlay.cpp): the Laboratory
 // Tyrant room (0-based stage 4, room 0x13), with the vats emptied and the
 // second Tyrant's capsule added. The PC's HD art shows another room there, so
 // neither its backgrounds nor its masks borrow it: with no HD picture of the
@@ -199,7 +199,7 @@ static void dc_borrow_base_background(char* key)
     char path[300];
     if (HdTextures_NamedFile(key, ".webp", path, sizeof(path))) return;   // the DC's own
     const int stage0 = ((int)fileStage - STAGE_ARRANGE_FIRST - 1) % 5;
-    snprintf(key, ROOM_HD_KEY_LEN, "%s/Stage%d/RC%d%02X%c", GetAssetVersion() ? "JPN" : "USA",
+    snprintf(key, ROOM_HD_KEY_LEN, "%s/Stage%d/RC%d%02X%c", GetAssetTreeName(),
              stage0 + 1, stage0 + 1, (unsigned)room, name[6]);
 }
 

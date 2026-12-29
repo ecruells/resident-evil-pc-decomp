@@ -105,6 +105,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include <cstdlib>
 
 extern void ResetJointTransforms(void);                            // 0x0048bad0
@@ -674,6 +675,8 @@ void wasp_behavior_sting(void)
 
         g_playerEntity.isBeingAttackedFlag = 1;
         g_playerEntity.action_behavior     = 100;
+        // Port-added, Dual Shock Ver. STAGE4 0x80117528: the sting lands.
+        Vib_Small(3, 0);
 
         short dmg = (Flg_ck((int)g_ScenarioFlags, SCENARIO_FLAG_SECOND_PLAYTHROUGH) == 0)
                     ? (short)((-1 - (unsigned short)WA_BIG) * 4)
@@ -963,6 +966,10 @@ void wasp_state_damaged(void)
             }
             WA_STATE_W = 3;    // state = 3, ignore_player_flag = 0
             WA_BEH_W   = 0;
+            // Port-added, Dual Shock Ver. STAGE4 0x801187c4: the player crunches a
+            // downed wasp underfoot.
+            Vib_Small(1, 0);
+            Vib_Large(4, 90, 0);
             return;
         }
         break;

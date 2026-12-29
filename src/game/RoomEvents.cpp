@@ -3,6 +3,7 @@
 #include "../Globals.h"
 #include "../DebugPrint.h"
 #include "dc/Items.h"    // lockpick item id the DC moved to 0x0D
+#include "Vibration.h"
 #include <cstring>
 
 // Forward declaration
@@ -114,6 +115,10 @@ static int scd_dispatch(const char* site)
 {
     typedef int (*ScdCmdFunc)(void);
     unsigned char op = *g_ScdOpcodes;
+    // Port-added: a Dual Shock Ver. room's vibration opcodes (Vibration.h).
+    if (Vib_ScdHandles(op)) {
+        return Vib_ScdCommand();
+    }
     void* fn = script_command_funcs_table[op];
     if (fn == nullptr) {
         dbg_printf("[scd] NULL command 0x%02X at %s (g_ScdOpcodes=%p) - aborting stream\n",

@@ -20,7 +20,7 @@
 //   * the elapsed-time counter and centered "STAGE CLEARED" HUD banner,
 //   * its music: the arenas' BGM groups and states from GAME5's own tables,
 //     the Saturn-only group 0x40 (/SND/BATTLE.CDP, rendered into SATURN/Sound
-//     by the asset migrator) and the end-of-run fanfare,
+//     by the Decomp Launcher) and the end-of-run fanfare,
 //   * arena 12's Zombie Wesker (em1017 on a stock zombie, behaviour 9) and
 //     arena 15's gold, 700-HP Tyrant,
 //   * an arena jump for the F1 debug menu (saturn_battle_debug_warp below),
@@ -88,7 +88,7 @@ int saturn_battle_arena_index(void);
 int saturn_battle_is_unlocked(void);
 
 // True when the SATURN/ overlay carries the 15 arena RDTs (SATURN/Stage8/
-// ROOM80?0.RDT), i.e. the asset migrator's Saturn tab has been run. Probed once.
+// ROOM80?0.RDT), i.e. the Decomp Launcher has imported a Saturn disc. Probed once.
 int saturn_battle_assets_present(void);
 
 // Whether the title screen offers the Battle Game: unlocked (an ending in Saturn
@@ -201,7 +201,7 @@ int saturn_battle_asset_room(unsigned char* stage, unsigned char* room);
 // per-stage tables in STAGE8: the group comes from a per-arena byte table
 // (0x0609ACCC) and the room's channel bits from the one after it (0x0609ACDC).
 // Most fights play group 0x40, /SND/BATTLE.CDP - Saturn-only music, which the
-// asset migrator renders into SATURN/Sound. The rest rooms and four fights
+// Decomp Launcher renders into SATURN/Sound. The rest rooms and four fights
 // reuse campaign groups the PC ships. The PC's own tables have no row for
 // stage 8, and folding it onto stage 1 (get_stage_id) played the MANSION's room
 // music in the arenas.

@@ -62,6 +62,19 @@ void UpdateSoundFade(int steps);
 void InitializeSoundSystem(void);
 void CleanupSoundManagerResources(void);
 
+// Port-added (the Dual Shock Ver. options screen's audio settings; Globals.h
+// g_iBgmVolume / g_iSeVolume / g_bAudioMono). Both backends implement these.
+//   Sound_CategoryGain - the amplitude factor of a 0..AUDIO_VOLUME_MAX level,
+//                        3 dB a step, 0 = silent.
+//   Sound_SetBankIsBgm - a bank holds music (the room BGM channels); every
+//                        other bank counts as a sound effect. Reset when the
+//                        bank is destroyed.
+//   Sound_ApplyMix     - re-apply the volumes and the mono/stereo setting to
+//                        every bank, after the options menu changed them.
+float Sound_CategoryGain(int level);
+void  Sound_SetBankIsBgm(int bank, int isBgm);
+void  Sound_ApplyMix(void);
+
 // Async callbacks
 void getCurSndStat(void);
 void setCurSndPan(void);

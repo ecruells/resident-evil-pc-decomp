@@ -27,7 +27,7 @@
 #include <unistd.h>   // access() - the silent-null-device check
 
 // Mixing rate: 22050 Hz like the Windows mastering voice, the rate of every
-// PC WAV; 44100 Hz when the tree carries the asset migrator's PS1 audio
+// PC WAV; 44100 Hz when the tree carries the Decomp Launcher's PS1 audio
 // (37.8/44.1 kHz files). Set in InitializeSoundSystem, after the config (and so
 // the tree) is known.
 static int s_outRate = 22050;
@@ -51,13 +51,16 @@ struct Bank {
     int      slot;
     int      status;           // 1 playing / 0 stopped
     double   pos;              // fractional frame index
-    // Port-added, the asset migrator's PS1 audio files only (AudioFile.h): the
+    // Port-added, the Decomp Launcher's PS1 audio files only (AudioFile.h): the
     // loop region in frames ([loopBegin, loopEnd), loopEnd 0 = loop the whole
     // buffer) and linear interpolation, which the nearest-frame stepping the
     // PC's 22 kHz files get would alias on 37.8 kHz material.
     size_t   loopBegin;
     size_t   loopEnd;
     bool     ps1;
+    // Port-added: a music bank (Sound_SetBankIsBgm), mixed at [Sound]
+    // BgmVolume rather than SeVolume.
+    bool     bgm;
     char     name[64];
 };
 
@@ -139,7 +142,8 @@ void MixCallback(void* /*userdata*/, Uint8* stream, int len)
         if (totalFrames == 0) { bank.playing = false; bank.status = 0; continue; }
 
         const double ratio = (double)bank.sampleRate / (double)OUT_RATE;
-        const float amp = MillibelsToAmplitude(bank.vol);
+        const float amp = MillibelsToAmplitude(bank.vol) *
+                          Sound_CategoryGain(bank.bgm ? g_iBgmVolume : g_iSeVolume);
         const float panL = (float)(10000 - bank.pan) / 20000.0f;
         const float panR = (float)(10000 + bank.pan) / 20000.0f;
 
@@ -179,6 +183,16 @@ void MixCallback(void* /*userdata*/, Uint8* stream, int len)
         }
     }
 
+    // Port-added: [Sound] Mono folds the whole mix, movie audio included, to
+    // the centre.
+    if (g_bAudioMono) {
+        for (int f = 0; f < frames; ++f) {
+            const Sint32 m = (out[f * 2 + 0] + out[f * 2 + 1]) / 2;
+            out[f * 2 + 0] = m;
+            out[f * 2 + 1] = m;
+        }
+    }
+
     // Saturate the 32-bit accumulator down to the S16 output stream.
     Sint16* dst = (Sint16*)stream;
     for (int i = 0; i < frames * 2; ++i) {
@@ -208,6 +222,7 @@ void FreeBank(Bank& bank)
     bank.pcm = NULL;
     bank.pcmSize = 0;
     bank.active = false;
+    bank.bgm = false;
     bank.name[0] = '\0';
 }
 
@@ -256,6 +271,27 @@ void DirectSound::DestroySound(int bank)
 int DirectSound::NewDirectSoundBuffer(DWORD* /*wavBlk*/)
 {
     return 1;
+}
+
+// Port-added mix controls (MarniSound.h). The gains and the mono fold are read
+// by MixCallback every buffer, so applying the mix is only the bank flag.
+float Sound_CategoryGain(int level)
+{
+    if (level >= AUDIO_VOLUME_MAX) return 1.0f;
+    if (level <= 0) return 0.0f;
+    return (float)pow(10.0, -(double)(AUDIO_VOLUME_MAX - level) * 3.0 / 20.0);
+}
+
+void Sound_SetBankIsBgm(int bank, int isBgm)
+{
+    if (bank <= 0 || bank >= MAX_BANKS) return;
+    if (s_dev != 0) SDL_LockAudioDevice(s_dev);
+    s_banks[bank].bgm = isBgm != 0;
+    if (s_dev != 0) SDL_UnlockAudioDevice(s_dev);
+}
+
+void Sound_ApplyMix(void)
+{
 }
 
 void DirectSound::StopSound(int bank)
@@ -327,7 +363,7 @@ int DirectSound::CreateSound(const char* wavName)
     const char* actualPath = ResolveAssetRoot(wavName, resolved, sizeof(resolved));
 
     // Same loader as the Windows backend (system/AudioFile): the WAV, or the
-    // .ogg the asset migrator wrote in its place.
+    // .ogg the Decomp Launcher wrote in its place.
     char found[260];
     AudioFileData af;
     if (!AudioFile_Find(actualPath, found, sizeof(found)) || !AudioFile_Load(found, &af)) {
@@ -372,6 +408,7 @@ int DirectSound::CreateSound(const char* wavName)
     b.pos           = 0.0;
     b.active        = true;
     b.ps1           = af.ps1 != 0;
+    b.bgm           = false;
     b.loopBegin     = af.loopBegin;
     b.loopEnd       = af.loopEnd > af.loopBegin ? af.loopEnd : 0;
 

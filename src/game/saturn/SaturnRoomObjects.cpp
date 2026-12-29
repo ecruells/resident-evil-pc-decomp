@@ -43,7 +43,7 @@ void saturn_room_objects_update(void)
 
     // On the Saturn this slot's model is ENEMY/OB80.DAT, the dark cover over the
     // second capsule (GAME4 table 0x060980F4; see saturn_omodel_has_no_model),
-    // which the asset migrator bakes into a TMD and points object_models[0] at.
+    // which the Decomp Launcher bakes into a TMD and points object_models[0] at.
     // With that room file the record shows until the second Tyrant breaks out,
     // exactly as the Saturn writes it. An older migrated room still carries the
     // PC's water plane in slot 0 - the TMD slots 1-3 share - which the Saturn

@@ -43,9 +43,9 @@ either is in. Within one folder the `.webp` wins; keep only one of the two.
 The picture can be any size - the background is drawn as one full-screen quad -
 but should be 4:3. Alpha is ignored: a background has nothing behind it.
 
-The **asset migrator** writes these: its *Room backgrounds* option converts
+The **launcher** writes these: its *Pictures* option converts
 every `Stage*/RC*.pak` of the tree it migrates to WebP, lossless (the same
-pixels, about 20 % smaller) or lossy. See `tools/asset_migrator/README.md`.
+pixels, about 20 % smaller) or lossy. 
 A lossless file made from a `.pak` decodes to exactly the pixels the game builds
 from that `.pak`, so it also hashes the same (below).
 
@@ -185,7 +185,7 @@ not the page (another disc) keeps its own name.
 
 One room is left out, backgrounds and masks alike: the Laboratory Tyrant room
 (`Stage5/RC5130`-`RC5137`, also Battle Game arena 15), which the Saturn re-drew
-(the vats emptied, the second Tyrant's capsule added; the asset migrator's
+(the vats emptied, the second Tyrant's capsule added; the Decomp Launcher's
 `kRoomBgs`). Its masks match the PC pages, but the PC's HD art shows the PC's
 room, so its background keys refuse the base fallback
 (`HdTextures_SetBaseFallback`, `room_hd_note_bg`) and its masks take no PC
@@ -275,6 +275,14 @@ Replacement is on by default and costs nothing while `HD/` does not exist. The
 folder is read once, at the first texture upload, so files added while the
 game is running are picked up on the next start.
 
+### The size and filtering of HD text
+
+The HD fonts are rasterised for the game's picture (`HdText_Scale`: its height
+over 240, rounded up), not for the desktop, and their textures are the only 2D
+art sampled linearly (`MarniDX::SetTextureSmooth`): letters made for a 4K desktop
+and point-sampled into a 1280x960 window lost rows and columns. The HD fonts'
+glyphs are placed on whole pixels.
+
 ### Decode cost: the cache and the room prefetch
 
 The game uploads a room's background and its mask page again on every camera
@@ -355,7 +363,7 @@ looked up or dumped on its own. A Debug build decodes several times slower than 
 ### The hash
 
 `hdtex::HashName` (`src/system/HdTextureHash.h`, header-only and shared with
-the asset migrator): two MurmurHash3 x86_32 passes, seeds `0x52453148`
+the Decomp Launcher): two MurmurHash3 x86_32 passes, seeds `0x52453148`
 ("RE1H") and `0x48445458` ("HDTX"). Each pass consumes the width, the height
 and then every pixel as a little-endian dword (`R | G<<8 | B<<16 | A<<24`), and
 is finalised with the byte length `(width*height + 2) * 4`. The name is the two
@@ -375,7 +383,7 @@ HD/SATURN/ENEMY/EM1016.webp      the Saturn's Tick
 ```
 
 `<TREE>` is the folder the model was **actually read from**: the mode's
-overlay (`DC`, `SATURN`, `SATURN_JPN`) when it carries the file, otherwise
+overlay (`DC`, `SATURN`) when it carries the file, otherwise
 `USA` or `JPN`. A DC session that loads a zombie the DC overlay does not
 replace reads `USA/ENEMY/...`, so one picture serves every mode that uses the
 same file, and a mode's own model can never be drawn with another tree's art.
@@ -408,9 +416,12 @@ How it works (`src/game/EntityModelLoader.cpp`, `src/game/TmdAnimation.cpp`,
 `src/marni/MarniSystem.cpp`):
 
 - `LoadEntityEMD` takes the file's key with `AssetSourceKey` right after the
-  load, with the overlay the load used still set (a bonus outfit or the
-  borrowed DC outfit is read from a tree of its own). For a cutscene NPC
-  wearing a bonus outfit the key is the outfit's file, whose texture it is.
+  load, with the overlay the load used still set (a chosen outfit or the
+  borrowed DC outfit is read from a tree of its own). A chosen outfit
+  (`src/game/Outfits.h`) uses the key its `outfit.json` gives as `hd`, so the
+  outfit folders' copies of the releases' models keep the skins named after the
+  originals; without one it is `BIO/Enemy/outfits/<character>/<id>/MODEL`. A
+  cutscene NPC wearing an outfit takes the outfit's key, whose texture it is.
 - `TmdProcessingCallback` stores the TIM into a PSXTexture bank and registers
   the bank with that key and its pixel pointer (`HdTextures_SetOwnerKey`);
   `SetupTextureBank`'s copy of a bank inherits it. A bank reused for an
@@ -431,8 +442,8 @@ game for a named skin.
 
 A weapon model (`Players/W??.EMW`) has no texture: it samples the left page of
 the model holding it, gun and hand alike, so it is drawn with the player's skin
-- HD included. When the migrator has written `Players/W<nn>_<c>.TIM` for it
-(`tools/asset_migrator/src/core/WeaponTextures.h`) and the worn model's page
+- HD included. When the launcher has written `Players/W<nn>_<c>.TIM` for it
+(the launcher's `src/core/WeaponTextures.h`) and the worn model's page
 does NOT already show that gun (the DC's custom Beretta on any non-DC model,
 Jill's flamethrower), `src/game/WeaponTexture.cpp` moves the whole weapon onto a
 second texture slot built at load time: the worn page on the left, the gun's
@@ -444,11 +455,10 @@ worn), so in those cases the weapon is drawn SD.
 The Seamless HD Project and RE-ENHANCE packs for the Classic Rebirth PC patch release are
 WebP already and are laid out as `hires/{bgd,mask,misc,skin,skin2}/<CRC>.webp`;
 the Seamless HD Project adds `bio1dc/hires/{bgd,mask}` for the Director's Cut
-camera angles. The asset migrator's **HD Pack** tab (`core/HdPack.cpp`,
-`re1am_selftest hdpack <hires folder> <target> [USA|JPN] [--dc] [--ffmpeg <path>]`)
-imports one hires folder at a time into `HD/` under this port's names; the
-user says which game it is for (*Pack is for*: original game or Director's
-Cut, `--dc`).
+camera angles. The launcher's HD pack import (`core/HdPack.cpp`,
+`relauncher_cli hd <target> [--zip F] [--hires D] [--movie D] [--bio1dc D]`)
+imports a pack, zipped or as folders, into `HD/` under this port's names:
+`--hires` for the original game's folder, `--bio1dc` for the Director's Cut's.
 
 It does not use the packs' names to find anything. Those are Classic REbirth's
 own hash, read out of its `ddraw.dll`:
@@ -478,7 +488,7 @@ import starts (where `HD/` has the name already, its copy wins), so this import
 replaces it like any other file, and the emptied folder is removed.
 
 **1. A table, for room backgrounds and masks.** `core/HdPackTable.inc`,
-generated by `tools/gen_hd_pack_table.py`: every pack background and mask is
+generated by the launcher's `tools/gen_hd_pack_table.py`: every pack background and mask is
 compared, as a picture, with every one of the game's, and a pair is kept when
 each is the other's closest match and they differ by less than a threshold.
 That gives 605 of 676 backgrounds and 429 of 431 pack masks; a second round
@@ -688,7 +698,7 @@ A movie is looked up by name too: `CheckVideoFileExists`
 tree's own `.mp4` / `.avi`. Only the PS1 ending credits come first. It follows
 `HdTextures` like everything else in `HD/`.
 
-The migrator's HD Pack tab fills it from the Seamless HD Project's `movie`
+The launcher's HD pack import fills it from the Seamless HD Project's `movie`
 folder. The pack is named after the Japanese release's movies; for the USA
 tree `OJ`/`PJ`/`Ed4`/`Ed5` become `OU`/`PU`/`EU4`/`EU5` and the `*_B` staff
 rolls `*_R`. The prologue's Jill cut is picked by the file's duration, and the
@@ -743,7 +753,7 @@ so the HD lines keep the bitmap's rhythm. The whole line is then drawn at
 gaps and width alike, the capitals centred on the bitmap's 11 rows - because a
 smooth font at the pixel font's full height reads too big on an HD screen. A
 line whose round letters would overshoot its band drops down within it.
-`tools/gen_title_font_outlines.py` still writes the earlier hand-drawn
+The launcher's `tools/gen_title_font_outlines.py` still writes the earlier hand-drawn
 letters as `assets/fonts/title_font.ttf`, which can be copied over
 `TITLEFNT.TTF`.
 
@@ -828,21 +838,21 @@ interrobang (missing from M PLUS 2) stay the sheet's.
 - **Japanese:** one glyph per 14-pixel cell, centred on its advance, em 10.
   Not seen on screen yet (no Japanese tree was at hand).
 
-The text fonts are subsets `tools/gen_hd_fonts.py --subset` makes from
+The text fonts are subsets the launcher's `tools/gen_hd_fonts.py --subset` makes from
 google/fonts' `LibertinusSerif-SemiBold.ttf` (Latin-1 and the sheet's
 punctuation) and `MPLUS2[wght].ttf` (a variable font whose
 default instance is Thin: instanced at wght 600, cut to the Japanese
 sheet's 596 characters plus ASCII). Neither licence names a Reserved Font Name.
 
-### Migrator
+### The launcher
 
-The migrator carries the fonts (`tools/asset_migrator/fonts/`, embedded as
+The launcher carries the fonts (its `fonts/`, embedded as
 `core/HdFont*.inc` by `tools/gen_hd_fonts.py`; each file's name table holds its
-licence) and writes the tree's three. Its HD Pack
-tab writes them (`core/HdFonts.h`) with every original-game import and its PC
-tab refreshes them when `HD/` already exists (it never creates `HD/`, which
+licence) and writes the tree's three. Its HD pack
+import writes them (`core/HdFonts.h`) and its base game import
+refreshes them when `HD/` already exists (it never creates `HD/`, which
 would switch HD textures on); both delete the `TITLEFNT.VEC` outlines an
-earlier version wrote there. `re1am_selftest hdfonts TARGET [jpn]` writes them
+earlier version wrote there. `relauncher_cli hdfonts TARGET [jpn]` writes them
 into `TARGET/HD/<USA|JPN>/Data` on their own.
 
 ## config.ini

@@ -71,4 +71,9 @@ bool IsConnected();
 // inside the 33 ms frame budget.
 DWORD Poll();
 
+// Port-added: the motor speeds (0..255; `large` drives the low-frequency
+// left motor, `small` the high-frequency right one, as on a Dual Shock).
+// Re-sent on reconnect, since XInputSetState does not outlive the pad.
+void SetRumble(int small, int large);
+
 } // namespace MarniXInput

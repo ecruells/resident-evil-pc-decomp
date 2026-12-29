@@ -1,7 +1,7 @@
 # Room backgrounds: the PS1 `.BSS` and the PC `.pak`
 
 The two containers the same camera background lives in, and what it takes to
-convert one into the other. Written while building `tools/bss_to_pak.py` for the
+convert one into the other. Written while building the launcher's `tools/bss_to_pak.py` for the
 Director's Cut's arrange stages (`docs/DC_PORT.md` §6b), whose 114 new
 camera frames exist in no PC release.
 
@@ -140,16 +140,17 @@ keep the 320x240 header.
 A converter that writes these from a full 320x240 frame must pack them: take the
 frame's top-left 316x236 (that is where the PC's picture sits in the Saturn
 frame, offset 0,0) and store its rows back to back. Unpacked, the game shears
-the picture four pixels a row into diagonal streaks. The Saturn migrator does
+the picture four pixels a row into diagonal streaks. The launcher does
 this (`kBorderedBgs`, `core/SaturnOverlay.cpp`), as does
-`tools/saturn_bss_to_pak.py` (`BORDERED`, `--bordered OUTDIR`). The DC's
+its `tools/saturn_bss_to_pak.py` (`BORDERED`, `--bordered OUTDIR`). The DC's
 `StageA` paks come out packed already.
 
 ---
 
 ## Converting, and how it is checked
 
-`tools/bss_to_pak.py`:
+`tools/bss_to_pak.py`, in the launcher's repository (it reads this one's
+`assets/`):
 
 ```
 python tools/bss_to_pak.py --verify          # check against the shipped paks

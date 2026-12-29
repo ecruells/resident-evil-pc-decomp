@@ -12,14 +12,21 @@
 #include "../marni/MarniSound.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
 #include "../system/ConfigFile.h"
+#include "../system/Controllers.h"
 #include "../system/HdTextures.h"
 #include "Bonus.h"
+#include "Font8U.h"
 #include "HdText.h"
+#include "LocaleText.h"
+#include "OptionsText.h"
 #include "OptionsMenu.h"            // options_render_entity
+#include "Outfits.h"
 #include "SFXIds.h"
 #include "saturn/SaturnBattle.h"
 #include "TitleMenuFont.h"
+#include "Vibration.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -76,6 +83,7 @@ enum {
     PAGE_ROOT = 0,
     PAGE_DISPLAY,
     PAGE_INPUT,
+    PAGE_AUDIO,
     PAGE_GAME,
     PAGE_BONUS,
     PAGE_COUNT
@@ -108,11 +116,16 @@ static int    s_rowCount = 0;
 
 // --- DISPLAY ---------------------------------------------------------------
 struct OptRes { int w, h; };
+// ConfigFile.cpp clamps the size to 3840x2160, so nothing larger belongs here.
+// The launcher offers the same list (Game::resolutions, src/app/Game.cpp).
 static const OptRes kResolutions[] = {
     {  640,  480 }, {  800,  600 }, {  960,  720 }, { 1024,  768 },
-    { 1280,  720 }, { 1280,  960 }, { 1366,  768 }, { 1440, 1080 },
-    { 1600,  900 }, { 1600, 1200 }, { 1920, 1080 }, { 1920, 1440 },
-    { 2560, 1440 }, { 2880, 2160 }, { 3840, 2160 },
+    { 1152,  864 }, { 1280,  720 }, { 1280,  800 }, { 1280,  960 },
+    { 1366,  768 }, { 1400, 1050 }, { 1440, 1080 }, { 1600,  900 },
+    { 1600, 1200 }, { 1680, 1050 }, { 1920, 1080 }, { 1920, 1200 },
+    { 1920, 1440 }, { 2048, 1536 }, { 2560, 1080 }, { 2560, 1440 },
+    { 2560, 1600 }, { 2560, 1920 }, { 2880, 2160 }, { 3200, 1800 },
+    { 3440, 1440 }, { 3840, 1600 }, { 3840, 2160 },
 };
 #define RES_TABLE_COUNT ((int)(sizeof(kResolutions) / sizeof(kResolutions[0])))
 static OptRes s_res[RES_TABLE_COUNT + 1];
@@ -136,17 +149,40 @@ static const OptFunction kFunctions[] = {
     { "AIM",       0x0008 },
     { "INVENTORY", 0x0800 },
     { "OPTIONS",   0x0900 },
+    // Port-added: one key slot each (ITEM_KEY_SLOT) and no pad word value.
+    { "ITEM TURN RIGHT", 0 },
+    { "ITEM TURN LEFT",  0 },
+    { "ITEM ZOOM IN",    0 },
+    { "ITEM ZOOM OUT",   0 },
 };
 #define FUNCTION_COUNT ((int)(sizeof(kFunctions) / sizeof(kFunctions[0])))
-#define INPUT_ROW_RESET_KEYS  (FUNCTION_COUNT)
-#define INPUT_ROW_RESET_PAD   (FUNCTION_COUNT + 1)
-#define INPUT_ROW_BACK        (FUNCTION_COUNT + 2)
+#define FIRST_ITEM_FUNCTION (FUNCTION_COUNT - ITEM_KEY_COUNT)
+
+// The gamepad's, in padcfg::Function order (system/ControllerDefs.h). Moving is
+// not in it: that is always the d-pad and the stick.
+static const char* const kPadFunctions[padcfg::PAD_FUNCTION_COUNT] = {
+    "ACTION", "RUN", "CANCEL", "AIM", "INVENTORY", "OPTIONS",
+    "ITEM TURN RIGHT", "ITEM TURN LEFT", "ITEM ZOOM IN", "ITEM ZOOM OUT",
+};
+
+// The INPUT page is three tabs, switched with Q / E or L2 / R2.
+enum { INPUT_TAB_GENERAL, INPUT_TAB_KEYBOARD, INPUT_TAB_GAMEPAD, INPUT_TAB_COUNT };
+// GENERAL: the Dual Shock Ver.'s pad settings (port-added) and BACK.
+#define INPUT_GEN_ANALOG      0
+#define INPUT_GEN_VIBRATION   1
+#define INPUT_GEN_BACK        2
+#define INPUT_GEN_ROWS        3
+// KEYBOARD / GAMEPAD: one row per function, then that device's reset and BACK.
+#define INPUT_TOP             48      // first row, under the tab bar
+#define INPUT_TAB_Y           30
+#define INPUT_BIND_X          144     // binding column; 20 cells to the panel edge
+#define INPUT_KEY_PITCH       10      // the keyboard tab has 15 rows
 
 // The shipped keyboard layout (g_keyBindingData's initialiser, 0x004d4730).
 static const unsigned char kDefaultKeys[32] = {
     0x26, 0x28, 0x25, 0x27, 0,    'V',  0,    0,
-    0,    0,    'X',  'C',  0,    'Z',  0,    0,
-    0,    0,    0,    0,    0,    0,    0,    0,
+    0,    0,    'X',  'C',  0,    'Z',  'E',  'Q',
+    'W',  'S',  0,    0,    0,    0,    0,    0,
     0,    0,    0,    'A',  0x11, 0x0D, 0x20, 0x1B,
 };
 
@@ -167,7 +203,13 @@ static const unsigned char kBindableKeys[] = {
 };
 #define BINDABLE_KEY_COUNT ((int)sizeof(kBindableKeys))
 
-static int s_inputColumn = 0;         // 0 = keyboard, 1 = gamepad
+static int s_inputColumn = 0;         // the device being captured: 0 = keyboard, 1 = gamepad
+static int s_inputTab = INPUT_TAB_GENERAL;
+static int s_inputCursor[INPUT_TAB_COUNT];
+static unsigned int s_tabPrev = ~0u;  // Q / E / L2 / R2 held last frame (bit 0 = previous, 1 = next)
+static int s_padInUse = -1;           // the footer names the pad's buttons; -1 = not decided yet
+static unsigned int s_devPadPrev = ~0u;
+static int s_devKeyPrev = 1;
 static int s_capture = 0;             // 0 = off, 1 = waiting for release, 2 = waiting for a press
 static int s_captureTimer = 0;
 static int s_swallowInput = 0;        // ignore navigation until everything is released
@@ -181,7 +223,13 @@ static int s_swallowInput = 0;        // ignore navigation until everything is r
 // and kept for the rest of the session, so re-opening the menu shows the choice.
 static int s_cfgInit = 0;
 static int s_cfgMode = GAME_MODE_OG;
+// The GAME page's language choice: the locale id, and whether it uses the
+// Japanese layout.
 static int s_cfgRegion = 0;
+static char s_cfgLocale[32] = "en_us";
+static const char* cfg_locale_id(void);
+static void cfg_locale_init(void);
+static int region_available(int jpn);
 static int s_cfgHd = 1;               // [Textures] HdTextures, also read at start-up
 static int s_restarting = 0;          // APPLY AND RESTART was confirmed
 
@@ -192,19 +240,102 @@ static int s_previewChar = -1;        // what the model on screen is
 static int s_previewOutfit = -1;
 static int s_previewWeaponItem = 0;   // item id held aimed, 0 = none
 static int s_previewReady = 0;
-static int s_previewDirty = 0;        // bonus.dat needs writing
+static int s_previewDirty = 0;        // a bonus switch or outfit changed
 
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
 // The text is placed in 8-pixel cells; `anchor` says how the caller aligned it
 // (HD_TEXT_ANCHOR_*), which is what the smaller HD text is drawn towards.
+//
+// Every line goes through the locale's globals/options.json "menu" table
+// through opt_tr, which finds its key by the English wording (OptionsText.h): a
+// "%s" line by its argument, any other by its format string. A translated
+// format is used only when it has the same conversions in the same order, so a
+// slip in a locale file cannot read the wrong argument.
+static const char* opt_tr(const char* english)
+{
+    for (int i = 0; i < kOptionsTextCount; i++) {
+        if (strcmp(kOptionsText[i].text, english) == 0) {
+            return LocaleText_TranslateUtf8("options", "menu", kOptionsText[i].key, english);
+        }
+    }
+    return english;
+}
+
+static void opt_conversions(const char* f, char* out, size_t outSize)
+{
+    size_t n = 0;
+    for (; *f != '\0'; f++) {
+        if (*f != '%') continue;
+        f++;
+        if (*f == '%') continue;
+        while (*f != '\0' && strchr("-+ #0123456789.lh", *f) != NULL) f++;
+        if (*f == '\0') break;
+        if (n + 1 < outSize) out[n++] = *f;
+    }
+    out[n] = '\0';
+}
+
+static const char* opt_tr_format(const char* fmt)
+{
+    const char* tr = opt_tr(fmt);
+    if (tr == fmt) return fmt;
+    char a[32], b[32];
+    opt_conversions(fmt, a, sizeof(a));
+    opt_conversions(tr, b, sizeof(b));
+    return strcmp(a, b) == 0 ? tr : fmt;
+}
+
+// Characters of a UTF-8 line, one 8-pixel cell each.
+static int opt_cells(const char* utf8)
+{
+    int n = 0;
+    for (const unsigned char* p = (const unsigned char*)utf8; *p != 0; p++) {
+        if ((*p & 0xC0) != 0x80) n++;
+    }
+    return n;
+}
+
 static void opt_vtext(int anchor, int x, int y, unsigned char colour, const char* fmt,
                       va_list args)
 {
-    vsnprintf(PRINT_TEXT_BUFFER, sizeof(PRINT_TEXT_BUFFER), fmt, args);
+    // A translation with characters beyond ASCII is drawn as written, from the
+    // 8x8 Unicode font (Font8U.h); everything else goes through the original
+    // 8x8 sheet, folded to ASCII, as before.
+    // The caller placed the English line (x .. x + its length * 8); a
+    // right-aligned or centred translation keeps that end / centre.
+    int left = x;
+    {
+        char line[256];
+        if (strcmp(fmt, "%s") == 0) {
+            va_list copy;
+            va_copy(copy, args);
+            const char* s = va_arg(copy, const char*);
+            va_end(copy);
+            snprintf(line, sizeof(line), "%s", opt_tr(s));
+        } else {
+            va_list copy;
+            va_copy(copy, args);
+            vsnprintf(line, sizeof(line), opt_tr_format(fmt), copy);
+            va_end(copy);
+        }
+        char english[256];
+        va_list copy;
+        va_copy(copy, args);
+        vsnprintf(english, sizeof(english), fmt, copy);
+        va_end(copy);
+        const int shift = opt_cells(english) - opt_cells(line);
+        if (anchor == HD_TEXT_ANCHOR_RIGHT) left = x + shift * 8;
+        else if (anchor == HD_TEXT_ANCHOR_CENTRE) left = x + shift * 4;
+        if (Font8U_NeedsUnicode(line) && Font8U_Available()) {
+            PrintText8x8U((short)left, (short)y, colour, 0, line);
+            return;
+        }
+        LocaleText_FoldAscii(line, PRINT_TEXT_BUFFER, sizeof(PRINT_TEXT_BUFFER));
+    }
     HdText_SetPrint8x8Size(OPT_HD_TEXT_SIZE, anchor);
-    PrintText8x8((short)x, (short)y, colour, 0);
+    PrintText8x8((short)left, (short)y, colour, 0);
     HdText_SetPrint8x8Size(1.0f, HD_TEXT_ANCHOR_LEFT);
 }
 
@@ -253,7 +384,7 @@ static void opt_rect(int x, int y, int w, int h, unsigned char level, int blend)
 }
 
 // The menu's own sounds: sound\cursor / decide / cancel (.wav, or the .ogg the
-// migrator writes beside it), loaded when the state starts and freed when it
+// launcher writes beside it), loaded when the state starts and freed when it
 // ends. The call sites keep the title bank's ids (TYPE01 = move / change a
 // value, TYPE02 = confirm, CANCEL = back); this maps them to the three files.
 // A file that is missing leaves that sound on the title bank's own.
@@ -308,7 +439,7 @@ static unsigned int opt_nav_held(void)
     if (pad & OPT_PAD_LEFT)    held |= NAV_LEFT;
     if (pad & OPT_PAD_RIGHT)   held |= NAV_RIGHT;
     if (pad & OPT_PAD_CONFIRM) held |= NAV_CONFIRM;
-    if (pad & OPT_PAD_CANCEL)  held |= NAV_CANCEL;
+    if ((pad & OPT_PAD_CANCEL) && !g_padRunOnly) held |= NAV_CANCEL;
 
     if (plat_key_state(VK_UP)     & 0x8000) held |= NAV_UP;
     if (plat_key_state(VK_DOWN)   & 0x8000) held |= NAV_DOWN;
@@ -364,20 +495,54 @@ static void opt_row_value(OptRow* r, const char* value, int arrows)
     r->arrows = arrows;
 }
 
-static void opt_draw_frame(const char* title)
+static void opt_draw_frame_hint(const char* title, const char* hint)
 {
     opt_text(OPT_TITLE_X, OPT_TITLE_Y, COL_TITLE, "%s", title);
     opt_rect(OPT_TITLE_X - 4, OPT_RULE_Y, 320 - 2 * (OPT_TITLE_X - 4), 1, 0x60, 60);
-    opt_text(OPT_ROW_X, OPT_HINT_Y, COL_DISABLED, "ENTER/ACTION:SELECT   ESC/CANCEL:BACK");
+    opt_text(OPT_ROW_X, OPT_HINT_Y, COL_DISABLED, "%s", hint);
+}
+
+static void opt_draw_frame(const char* title)
+{
+    opt_draw_frame_hint(title, "ENTER/ACTION:SELECT   ESC/CANCEL:BACK");
+}
+
+// Help text: the 8x8 text is 36 cells wide inside the 288 px panel, so it is
+// wrapped on word boundaries, the last line sitting on OPT_HELP_Y. The text is
+// translated whole, then wrapped: its lines break where the language's do.
+static void opt_draw_help(const char* help)
+{
+    if (help == NULL) return;
+    help = opt_tr(help);
+    char lines[4][36 * 3 + 1];
+    int n = 0;
+    while (*help != '\0' && n < 4) {
+        // `len` bytes hold the first 36 characters, or up to the last blank.
+        int len = 0, blank = 0;
+        for (int cells = 0; help[len] != '\0' && cells < 36; cells++) {
+            if (help[len] == ' ') blank = len;
+            do len++; while (((unsigned char)help[len] & 0xC0) == 0x80);
+        }
+        if (help[len] != '\0' && help[len] != ' ' && blank > 0) len = blank;
+        if (len > (int)sizeof(lines[0]) - 1) len = (int)sizeof(lines[0]) - 1;
+        memcpy(lines[n], help, len);
+        lines[n][len] = '\0';
+        n++;
+        help += len;
+        while (*help == ' ') help++;
+    }
+    for (int i = 0; i < n; i++) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y - (n - 1 - i) * 10, COL_HELP, "%s", lines[i]);
+    }
 }
 
 // The generic page: label on the left, value right-aligned to `valueRight`,
-// a bar behind the row the cursor is on.
-static void opt_draw_rows(int cursor, int width)
+// a bar behind the row the cursor is on. The first row sits on `top`.
+static void opt_draw_rows_at(int cursor, int width, int top)
 {
     for (int i = 0; i < s_rowCount; i++) {
         const OptRow* r = &s_rows[i];
-        const int y = OPT_ROW_Y + i * OPT_ROW_PITCH;
+        const int y = top + i * OPT_ROW_PITCH;
         unsigned char colour = COL_NORMAL;
         if (!r->enabled) colour = (i == cursor) ? COL_DISABLED_SEL : COL_DISABLED;
         else if (i == cursor) colour = COL_SELECTED;
@@ -387,18 +552,24 @@ static void opt_draw_rows(int cursor, int width)
         }
         opt_text(OPT_ROW_X, y, colour, "%s", r->label);
         if (r->value[0] != '\0') {
-            const int len = (int)strlen(r->value);
+            const char* value = opt_tr(r->value);
+            const int len = opt_cells(value);
             const int right = OPT_ROW_X + width;
             if (r->arrows && r->enabled && i == cursor) {
-                opt_text_right(right - (len + 4) * 8, y, colour, "< %s >", r->value);
+                opt_text_right(right - (len + 4) * 8, y, colour, "< %s >", value);
             } else {
-                opt_text_right(right - (len + 2) * 8, y, colour, "%s", r->value);
+                opt_text_right(right - (len + 2) * 8, y, colour, "%s", value);
             }
         }
     }
-    if (cursor >= 0 && cursor < s_rowCount && s_rows[cursor].help != NULL) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "%s", s_rows[cursor].help);
+    if (cursor >= 0 && cursor < s_rowCount) {
+        opt_draw_help(s_rows[cursor].help);
     }
+}
+
+static void opt_draw_rows(int cursor, int width)
+{
+    opt_draw_rows_at(cursor, width, OPT_ROW_Y);
 }
 
 static void opt_move_cursor(int* cursor, unsigned int nav)
@@ -429,7 +600,8 @@ static void page_root(unsigned int nav)
     s_rowCount = 0;
     opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC");
     opt_row("INPUT",   "KEYBOARD AND GAMEPAD CONTROLS");
-    opt_row("GAME",    "GAME MODE, REGION AND RULES");
+    opt_row("AUDIO",   "OUTPUT, VOLUMES, DUAL SHOCK MUSIC");
+    opt_row("GAME",    "GAME MODE, LANGUAGE AND RULES");
     opt_row("BONUS",   "OUTFITS AND BONUS WEAPONS");
     opt_row("EXIT GAME", "QUIT TO THE DESKTOP");
     opt_row("BACK",    "RETURN TO THE TITLE SCREEN");
@@ -452,7 +624,7 @@ static void page_root(unsigned int nav)
                 // Same as leaving the menu: what the pages changed goes to
                 // disk first, since the exit-time save does not write mode
                 // or region.
-                ConfigFile_SaveGameSettings(s_cfgMode, s_cfgRegion);
+                ConfigFile_SaveGameSettings(s_cfgMode, cfg_locale_id());
                 if (s_previewDirty) bonus_save();
                 s_quitting = 1;
                 opt_sfx(SFX_TITLE_TYPE02);
@@ -466,10 +638,10 @@ static void page_root(unsigned int nav)
         s_done = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (nav & NAV_CONFIRM) {
-        if (*cursor == 4) {
+        if (*cursor == 5) {
             s_confirmQuit = 1;          // 1 = NO selected, 2 = YES selected
             opt_sfx(SFX_TITLE_TYPE02);
-        } else if (*cursor == 5) {
+        } else if (*cursor == 6) {
             s_done = 1;
             opt_sfx(SFX_TITLE_CANCEL);
         } else {
@@ -482,13 +654,13 @@ static void page_root(unsigned int nav)
     if (s_quitting) {
         opt_text(OPT_ROW_X, OPT_HELP_Y - 14, COL_GOOD, "CLOSING...");
     } else if (s_confirmQuit) {
-        const int y = OPT_ROW_Y + 6 * OPT_ROW_PITCH + 8;
+        const int y = OPT_ROW_Y + 7 * OPT_ROW_PITCH + 8;
         opt_rect(OPT_ROW_X - 4, y - 4, 288 + 8, 40, 0x30, 40);
         opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "EXIT TO THE DESKTOP?");
         opt_text(OPT_ROW_X + 8,   y + 16, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 1 ? "> NO" : "  NO");
+                 "%s%s", s_confirmQuit == 1 ? "> " : "  ", opt_tr("NO"));
         opt_text(OPT_ROW_X + 80,  y + 16, s_confirmQuit == 2 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 2 ? "> YES" : "  YES");
+                 "%s%s", s_confirmQuit == 2 ? "> " : "  ", opt_tr("YES"));
     }
 }
 
@@ -524,8 +696,9 @@ static void ingame_draw_session_info(void)
     char value[40];
 
     opt_rect(OPT_ROW_X - 4, y - 6, 288 + 8, 1, 0x40, 60);
+    const int li = Locale_IndexOf(Locale_Id());
     snprintf(value, sizeof(value), "%s (%s)", ingame_mode_name(),
-             GetAssetVersion() ? "JPN" : "USA");
+             li >= 0 ? Locale_NameAt(li) : (Locale_IsJapanese() ? "JAPANESE" : "ENGLISH"));
     opt_text(OPT_ROW_X, y, COL_DISABLED, "PLAYING");
     opt_text_right(right - ((int)strlen(value) + 2) * 8, y, COL_NORMAL, "%s", value);
 
@@ -547,6 +720,7 @@ static void page_root_ingame(unsigned int nav)
     s_rowCount = 0;
     opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC");
     opt_row("INPUT",   "KEYBOARD AND GAMEPAD CONTROLS");
+    opt_row("AUDIO",   "OUTPUT, VOLUMES, DUAL SHOCK MUSIC");
     opt_row("BACK TO TITLE", "UNSAVED PROGRESS IS LOST");
     opt_row("BACK", "RETURN TO THE GAME");
 
@@ -575,14 +749,14 @@ static void page_root_ingame(unsigned int nav)
         s_done = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (nav & NAV_CONFIRM) {
-        if (*cursor == 2) {
+        if (*cursor == 3) {
             s_confirmQuit = 1;
             opt_sfx(SFX_TITLE_TYPE02);
-        } else if (*cursor == 3) {
+        } else if (*cursor == 4) {
             s_done = 1;
             opt_sfx(SFX_TITLE_CANCEL);
         } else {
-            opt_goto(PAGE_DISPLAY + *cursor);       // DISPLAY, INPUT
+            opt_goto(PAGE_DISPLAY + *cursor);       // DISPLAY, INPUT, AUDIO
         }
     }
 
@@ -590,13 +764,13 @@ static void page_root_ingame(unsigned int nav)
     opt_draw_rows(*cursor, 288);
     ingame_draw_session_info();
     if (s_confirmQuit) {
-        const int y = OPT_ROW_Y + 4 * OPT_ROW_PITCH + 8;
+        const int y = OPT_ROW_Y + 5 * OPT_ROW_PITCH + 8;
         opt_rect(OPT_ROW_X - 4, y - 4, 288 + 8, 40, 0x30, 40);
         opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "RETURN TO THE TITLE SCREEN?");
         opt_text(OPT_ROW_X + 8,   y + 16, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 1 ? "> NO" : "  NO");
+                 "%s%s", s_confirmQuit == 1 ? "> " : "  ", opt_tr("NO"));
         opt_text(OPT_ROW_X + 80,  y + 16, s_confirmQuit == 2 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 2 ? "> YES" : "  YES");
+                 "%s%s", s_confirmQuit == 2 ? "> " : "  ", opt_tr("YES"));
     }
 }
 
@@ -745,31 +919,48 @@ static const char* key_name(unsigned char vk, char* buf, size_t size)
     return buf;
 }
 
-// Pad mask bit -> name. Bits 0-3 are the stick, 4-7 the POV hat / D-pad, 8 and
-// up the buttons (MarniInput.h's mask contract).
+static void upper_copy(const char* text, char* buf, size_t size)
+{
+    size_t i = 0;
+    for (; text[i] != '\0' && i + 1 < size; i++) {
+        buf[i] = (text[i] >= 'a' && text[i] <= 'z') ? (char)(text[i] - 32) : text[i];
+    }
+    buf[i] = '\0';
+}
+
+// Pad mask bit -> what the connected pad has printed on that button.
 static const char* pad_name(int bit, char* buf, size_t size)
 {
-    static const char* const kDirs[8] = {
-        "LS-U", "LS-D", "LS-L", "LS-R", "DP-U", "DP-D", "DP-L", "DP-R",
-    };
-    if (bit >= 0 && bit < 8) return kDirs[bit];
-    snprintf(buf, size, "B%d", bit - 7);
+    upper_copy(padcfg::buttonLabel(Controllers_Type(), bit), buf, size);
     return buf;
+}
+
+// Rows of the tab being shown that bind something.
+static int input_function_count(void)
+{
+    return s_inputTab == INPUT_TAB_GAMEPAD ? (int)padcfg::PAD_FUNCTION_COUNT : FUNCTION_COUNT;
+}
+
+// Key slot `slot` belongs to keyboard function `function`.
+static int key_slot_does(int slot, int function)
+{
+    if (function >= FIRST_ITEM_FUNCTION) return slot == ITEM_KEY_SLOT + function - FIRST_ITEM_FUNCTION;
+    return g_JoyRemapTbl[0][slot] == kFunctions[function].mask;
 }
 
 // Every binding of one function in one column, space separated, cut to fit.
 static void binding_list(int function, int column, char* out, size_t size)
 {
-    const unsigned int mask = kFunctions[function].mask;
+    const unsigned int buttons = column == 0 ? 0 : Controllers_Buttons(function);
     char name[12];
     out[0] = '\0';
     for (int i = 0; i < 32; i++) {
         const char* n = NULL;
         if (column == 0) {
-            if (g_JoyRemapTbl[0][i] == mask && g_keyBindingData[i] != 0) {
+            if (key_slot_does(i, function) && g_keyBindingData[i] != 0) {
                 n = key_name(g_keyBindingData[i], name, sizeof(name));
             }
-        } else if (g_JoyRemapTbl[1][i] == mask) {
+        } else if (buttons & (1u << i)) {
             n = pad_name(i, name, sizeof(name));
         }
         if (n == NULL) continue;
@@ -783,37 +974,24 @@ static void binding_list(int function, int column, char* out, size_t size)
 
 // Give `function` the key `vk`. The function's first slot takes it; if another
 // slot already had that key it gets the first slot's old key, so no function
-// loses its only binding and no key ends up on two functions.
+// loses its only binding and no key ends up on two functions. The item keys are a
+// set of their own, as on the pad.
 static void bind_key(int function, unsigned char vk)
 {
-    const unsigned int mask = kFunctions[function].mask;
+    const int isItem = function >= FIRST_ITEM_FUNCTION;
     int primary = -1;
     for (int i = 0; i < 32; i++) {
-        if (g_JoyRemapTbl[0][i] == mask) { primary = i; break; }
+        if (key_slot_does(i, function)) { primary = i; break; }
     }
     if (primary < 0) return;
     for (int i = 0; i < 32; i++) {
         if (i == primary || g_keyBindingData[i] != vk) continue;
-        if (g_JoyRemapTbl[0][i] == mask) return;       // already bound to it
+        if ((i >= ITEM_KEY_SLOT && i < ITEM_KEY_SLOT + ITEM_KEY_COUNT) != (isItem != 0)) continue;
+        if (key_slot_does(i, function)) return;       // already bound to it
         g_keyBindingData[i] = g_keyBindingData[primary];
     }
     g_keyBindingData[primary] = vk;
     InitInputKeyBindings();
-}
-
-// The same for a pad button: the button takes the function, and the function's
-// first button takes what the button did before.
-static void bind_pad(int function, int bit)
-{
-    const DWORD mask = kFunctions[function].mask;
-    if (bit < 0 || bit >= 32 || g_JoyRemapTbl[1][bit] == mask) return;
-    int primary = -1;
-    for (int i = 0; i < 32; i++) {
-        if (g_JoyRemapTbl[1][i] == mask) { primary = i; break; }
-    }
-    const DWORD previous = g_JoyRemapTbl[1][bit];
-    g_JoyRemapTbl[1][bit] = mask;
-    if (primary >= 0) g_JoyRemapTbl[1][primary] = previous;
 }
 
 static int capture_any_key_down(void)
@@ -831,13 +1009,14 @@ static int input_capture(int function)
 
     const int escape = (plat_key_state(VK_ESCAPE) & 0x8000) != 0;
     const int key = capture_any_key_down();
-    const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
+    // Not the directions: they always move.
+    const unsigned int buttons =
+        g_bPadConnected ? (unsigned int)read_sidewinder_pad() & padcfg::kButtonMask : 0;
 
     if (s_capture == 1) {
         // The confirm press that started the capture may still be down. Only
-        // the device being captured is waited on: a pad resting off-centre
-        // must not hold up a keyboard binding, nor the other way round.
-        const int busy = (s_inputColumn == 0) ? (key != 0) : (pad != 0);
+        // the device being captured is waited on.
+        const int busy = (s_inputColumn == 0) ? (key != 0) : (buttons != 0);
         if (!busy && !escape) {
             s_capture = 2;
             s_captureTimer = CAPTURE_TIMEOUT_FRAMES;
@@ -853,10 +1032,10 @@ static int input_capture(int function)
         bind_key(function, (unsigned char)key);
         finished = 1;
         opt_sfx(SFX_TITLE_TYPE02);
-    } else if (s_inputColumn == 1 && pad != 0) {
+    } else if (s_inputColumn == 1 && buttons != 0) {
         int bit = 0;
-        while (bit < 32 && (pad & (1u << bit)) == 0) bit++;
-        bind_pad(function, bit);
+        while ((buttons & (1u << bit)) == 0) bit++;
+        Controllers_Bind(function, bit);
         finished = 1;
         opt_sfx(SFX_TITLE_TYPE02);
     }
@@ -867,41 +1046,136 @@ static int input_capture(int function)
     return 1;
 }
 
-static void page_input(unsigned int nav)
+// Which device the player is using, for the footer: the last one to see a new
+// press. A pad resting off-centre does not count, only a bit that just rose.
+static void input_track_device(void)
 {
-    int* cursor = &s_cursor[PAGE_INPUT];
-    const int capturing = (*cursor < FUNCTION_COUNT) ? input_capture(*cursor) : 0;
-    if (capturing) nav = 0;
+    const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
+    const int key = capture_any_key_down() != 0
+                 || (plat_key_state(VK_ESCAPE) & 0x8000) != 0;
+    if (s_padInUse < 0) s_padInUse = g_bPadConnected ? 1 : 0;
+    if ((pad & ~s_devPadPrev) != 0) s_padInUse = 1;
+    else if (key && !s_devKeyPrev)  s_padInUse = 0;
+    if (!g_bPadConnected) s_padInUse = 0;
+    s_devPadPrev = pad;
+    s_devKeyPrev = key;
+}
 
-    s_rowCount = FUNCTION_COUNT + 3;
+// Q / E or L2 / R2 this frame: -1 previous tab, +1 next, 0 none.
+static int input_tab_step(void)
+{
+    const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
+    unsigned int held = 0;
+    if ((plat_key_state('Q') & 0x8000) || (pad & (1u << padcfg::L2))) held |= 1;
+    if ((plat_key_state('E') & 0x8000) || (pad & (1u << padcfg::R2))) held |= 2;
+    const unsigned int pressed = held & ~s_tabPrev;
+    s_tabPrev = held;
+    if (pressed == 1) return -1;
+    if (pressed == 2) return 1;
+    return 0;
+}
+
+static void input_draw_tabs(void)
+{
+    static const char* const kTabName[INPUT_TAB_COUNT] = { "GENERAL", "KEYBOARD", "GAMEPAD" };
+    const int pad = s_padInUse > 0;
+    // The two switch buttons sit at the ends of the bar.
+    char left[12] = "Q", right[12] = "E";
+    if (pad) {
+        pad_name(padcfg::L2, left, sizeof(left));
+        pad_name(padcfg::R2, right, sizeof(right));
+    }
+    opt_text(OPT_ROW_X, INPUT_TAB_Y, COL_DISABLED, "%s", left);
+    opt_text_right(OPT_ROW_X + 288 - (int)strlen(right) * 8, INPUT_TAB_Y, COL_DISABLED, "%s", right);
+    for (int i = 0; i < INPUT_TAB_COUNT; i++) {
+        const int centre = 80 + i * 80;
+        const int len = (int)strlen(kTabName[i]);
+        const int here = (i == s_inputTab);
+        if (here) opt_rect(centre - 40, INPUT_TAB_Y - 2, 80, 12, 0x30, 50);
+        opt_text_centre(centre - len * 4, INPUT_TAB_Y, here ? COL_SELECTED : COL_NORMAL,
+                        "%s", kTabName[i]);
+    }
+}
+
+// GENERAL: the analog stick mode and vibration (both change with left / right
+// as well as select), and BACK.
+static void input_tab_general(unsigned int nav)
+{
+    static const char* const kAnalogName[PAD_ANALOG_MODE_COUNT] = {
+        "CLASSIC", "DUAL SHOCK", "OFF"
+    };
+    static const char* const kAnalogHelp[PAD_ANALOG_MODE_COUNT] = {
+        "A DIRECTION PAST A THIRD OF THE STICK",
+        "TURN PAST 3/8, WALK PAST 5/8 OF THE STICK",
+        "THE STICK IS IGNORED: D-PAD ONLY",
+    };
+    int* cursor = &s_inputCursor[INPUT_TAB_GENERAL];
+
+    s_rowCount = 0;
+    const int mode = g_iPadAnalogMode % PAD_ANALOG_MODE_COUNT;
+    opt_row_value(opt_row("ANALOG STICK", kAnalogHelp[mode]), kAnalogName[mode], 1);
+    opt_row_value(opt_row("VIBRATION", "RUMBLE AS THE DUAL SHOCK VER. (XINPUT PADS)"),
+                  g_bVibration ? "ON" : "OFF", 1);
+    opt_row("BACK", "RETURN TO THE OPTIONS MENU");
+
+    opt_move_cursor(cursor, nav);
+    const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
+    if (*cursor == INPUT_GEN_ANALOG && (step != 0 || (nav & NAV_CONFIRM))) {
+        const int d = step != 0 ? step : 1;
+        g_iPadAnalogMode = (g_iPadAnalogMode + PAD_ANALOG_MODE_COUNT + d) % PAD_ANALOG_MODE_COUNT;
+        opt_sfx(SFX_TITLE_TYPE01);
+        nav &= ~NAV_CONFIRM;
+    }
+    if (*cursor == INPUT_GEN_VIBRATION && (step != 0 || (nav & NAV_CONFIRM))) {
+        g_bVibration = !g_bVibration;
+        opt_sfx(SFX_TITLE_TYPE01);
+        // The Dual Shock's options screen shakes the pad when it is
+        // switched on (0x8003b39c).
+        if (g_bVibration) Vib_OptionFeedback();
+        nav &= ~NAV_CONFIRM;
+    }
+    if ((nav & NAV_CANCEL) || (*cursor == INPUT_GEN_BACK && (nav & NAV_CONFIRM))) {
+        opt_goto(PAGE_ROOT);
+        return;
+    }
+
+    // The values are rebuilt after the change so this frame shows it.
+    snprintf(s_rows[INPUT_GEN_ANALOG].value, sizeof(s_rows[0].value), "%s",
+             kAnalogName[g_iPadAnalogMode % PAD_ANALOG_MODE_COUNT]);
+    s_rows[INPUT_GEN_ANALOG].help = kAnalogHelp[g_iPadAnalogMode % PAD_ANALOG_MODE_COUNT];
+    snprintf(s_rows[INPUT_GEN_VIBRATION].value, sizeof(s_rows[0].value), "%s",
+             g_bVibration ? "ON" : "OFF");
+    opt_draw_rows_at(*cursor, 288, INPUT_TOP);
+}
+
+// KEYBOARD / GAMEPAD: the functions with every binding of this device,
+// then the device's reset and BACK.
+static void input_tab_bindings(unsigned int nav, int capturing)
+{
+    const int column = (s_inputTab == INPUT_TAB_GAMEPAD) ? 1 : 0;
+    const int functions = input_function_count();
+    const int resetRow = functions, backRow = functions + 1;
+    int* cursor = &s_inputCursor[s_inputTab];
+    s_rowCount = functions + 2;
+
     if (!capturing) {
         opt_move_cursor(cursor, nav);
-        if (*cursor < FUNCTION_COUNT && (nav & (NAV_LEFT | NAV_RIGHT))) {
-            s_inputColumn = !s_inputColumn;
-            opt_sfx(SFX_TITLE_TYPE01);
-        }
         if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
         if (nav & NAV_CONFIRM) {
-            if (*cursor < FUNCTION_COUNT) {
-                if (s_inputColumn == 0 || g_bPadConnected) {
+            if (*cursor < functions) {
+                if (column == 0 || g_bPadConnected) {
+                    s_inputColumn = column;
                     s_capture = 1;
                     opt_sfx(SFX_TITLE_TYPE02);
                 } else {
                     opt_sfx(SFX_TITLE_CANCEL);
                 }
-            } else if (*cursor == INPUT_ROW_RESET_KEYS) {
-                memcpy(g_keyBindingData, kDefaultKeys, sizeof(kDefaultKeys));
-                InitInputKeyBindings();
-                opt_sfx(SFX_TITLE_TYPE02);
-            } else if (*cursor == INPUT_ROW_RESET_PAD) {
-                // An empty table is what InstallPadDefaultBindings fills in,
-                // with the layout that matches the connected pad's backend.
-                memset(g_JoyRemapTbl[1], 0, sizeof(g_JoyRemapTbl[1]));
-                InstallPadDefaultBindings();
-                if (g_JoyRemapTbl[1][0] == 0) {
-                    memcpy(g_JoyRemapTbl[1], g_JoyRemapTblLegacyJoyDefault,
-                           sizeof(g_JoyRemapTbl[1]));
-                    InstallPadDefaultBindings();
+            } else if (*cursor == resetRow) {
+                if (column == 0) {
+                    memcpy(g_keyBindingData, kDefaultKeys, sizeof(kDefaultKeys));
+                    InitInputKeyBindings();
+                } else {
+                    Controllers_Reset();
                 }
                 opt_sfx(SFX_TITLE_TYPE02);
             } else {
@@ -911,67 +1185,248 @@ static void page_input(unsigned int nav)
         }
     }
 
-    opt_draw_frame("OPTIONS - INPUT");
+    // Whose buttons these are.
+    if (column == 1 && g_bPadConnected) {
+        char name[24];
+        upper_copy(padcfg::typeInfo(Controllers_Type()).name, name, sizeof(name));
+        opt_text_right(OPT_ROW_X + 288 - (int)strlen(name) * 8, OPT_TITLE_Y, COL_DISABLED, "%s", name);
+    }
 
-    const int keyX = 112;
-    const int padX = 216;
-    const int pitch = 12;
-    const int top = 44;
-    opt_text(keyX, 30, s_inputColumn == 0 ? COL_SELECTED : COL_NORMAL, "KEYBOARD");
-    opt_text(padX, 30, s_inputColumn == 1 ? COL_SELECTED : COL_NORMAL, "GAMEPAD");
-
-    char list[14];
-    for (int i = 0; i < FUNCTION_COUNT; i++) {
-        const int y = top + i * pitch;
-        const int here = (i == *cursor);
-        opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "%s", kFunctions[i].label);
-        for (int col = 0; col < 2; col++) {
-            const int x = col == 0 ? keyX : padX;
-            const int active = here && col == s_inputColumn;
-            if (active) opt_rect(x - 4, y - 2, 13 * 8, 12, 0x30, 50);
-            if (active && s_capture != 0) {
-                opt_text(x, y, COL_GOOD, col == 0 ? "PRESS A KEY" : "PRESS BUTTON");
-            } else if (col == 1 && !g_bPadConnected) {
-                opt_text(x, y, COL_DISABLED, "NO GAMEPAD");
-            } else {
-                binding_list(i, col, list, sizeof(list));
-                opt_text(x, y, active ? COL_SELECTED : COL_NORMAL, "%s", list);
-            }
+    const int pitch = column == 0 ? INPUT_KEY_PITCH : OPT_ROW_PITCH;
+    char list[21];
+    for (int row = 0; row < s_rowCount; row++) {
+        // A small gap sets the reset and BACK apart from the functions.
+        const int y = INPUT_TOP + row * pitch + (row >= functions ? 4 : 0);
+        const int here = (row == *cursor);
+        const unsigned char colour = here ? COL_SELECTED : COL_NORMAL;
+        if (here) opt_rect(OPT_ROW_X - 4, y - 2, 288 + 8, 12, 0x30, 50);
+        if (row == resetRow) {
+            opt_text(OPT_ROW_X, y, colour, column == 0 ? "RESET KEYBOARD" : "RESET GAMEPAD");
+            continue;
+        }
+        if (row == backRow) {
+            opt_text(OPT_ROW_X, y, colour, "BACK");
+            continue;
+        }
+        opt_text(OPT_ROW_X, y, colour, "%s", column == 0 ? kFunctions[row].label : kPadFunctions[row]);
+        if (here && s_capture != 0) {
+            opt_text(INPUT_BIND_X, y, COL_GOOD, column == 0 ? "PRESS A KEY" : "PRESS A BUTTON");
+        } else if (column == 1 && !g_bPadConnected) {
+            opt_text(INPUT_BIND_X, y, COL_DISABLED, "NO GAMEPAD");
+        } else {
+            binding_list(row, column, list, sizeof(list));
+            opt_text(INPUT_BIND_X, y, colour, "%s", list);
         }
     }
 
-    static const char* const kTail[3] = { "RESET KEYBOARD", "RESET GAMEPAD", "BACK" };
-    for (int i = 0; i < 3; i++) {
-        const int row = FUNCTION_COUNT + i;
-        const int y = top + row * pitch + 6;
-        if (row == *cursor) opt_rect(OPT_ROW_X - 4, y - 2, 15 * 8 + 8, 12, 0x30, 50);
-        opt_text(OPT_ROW_X, y, row == *cursor ? COL_SELECTED : COL_NORMAL, "%s", kTail[i]);
+    const char* help = NULL;
+    if (s_capture != 0) {
+        help = column == 0 ? "PRESS THE NEW KEY. ESC CANCELS"
+                           : "PRESS THE NEW BUTTON. ESC CANCELS";
+    } else if (*cursor < functions) {
+        help = (column == 1 && !g_bPadConnected) ? "CONNECT A GAMEPAD TO REBIND IT"
+                                                 : "SELECT TO REBIND THIS FUNCTION";
+    } else if (*cursor == resetRow) {
+        help = column == 0 ? "RESTORE THE DEFAULT KEYS" : "RESTORE THE DEFAULT GAMEPAD LAYOUT";
+    } else {
+        help = "RETURN TO THE OPTIONS MENU";
+    }
+    opt_draw_help(help);
+}
+
+static void page_input(unsigned int nav)
+{
+    input_track_device();
+
+    const int bindTab = s_inputTab != INPUT_TAB_GENERAL;
+    const int capturing = (bindTab && s_inputCursor[s_inputTab] < input_function_count())
+                        ? input_capture(s_inputCursor[s_inputTab]) : 0;
+    // Tab buttons are read every frame so a button still held when a capture
+    // ends (L2 bound as a function) does not also switch the tab.
+    const int tabStep = input_tab_step();
+    if (capturing) {
+        nav = 0;
+    } else if (tabStep != 0) {
+        s_inputTab = (s_inputTab + INPUT_TAB_COUNT + tabStep) % INPUT_TAB_COUNT;
+        opt_sfx(SFX_TITLE_TYPE01);
+        nav = 0;    // Q / E may also be a bound function
     }
 
-    if (s_capture != 0) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "ESC CANCELS");
-    } else if (*cursor < FUNCTION_COUNT) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "LEFT/RIGHT: COLUMN   SELECT: REBIND");
-    } else if (*cursor == INPUT_ROW_RESET_KEYS) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT KEYS");
-    } else if (*cursor == INPUT_ROW_RESET_PAD) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT GAMEPAD LAYOUT");
+    opt_draw_frame_hint("OPTIONS - INPUT",
+                        s_padInUse > 0 ? "ACTION:SELECT   CANCEL:BACK"
+                                       : "Q/E:TAB  ENTER:SELECT  ESC:BACK");
+    input_draw_tabs();
+
+    if (s_inputTab == INPUT_TAB_GENERAL) input_tab_general(nav);
+    else                                 input_tab_bindings(nav, capturing);
+}
+
+// ---------------------------------------------------------------------------
+// AUDIO (port-added: the Director's Cut - Dual Shock Ver. options screen's
+// STEREO / MONAURAL, the music and sound volumes, and the Dual Shock Ver.'s
+// soundtrack and movies, which the Decomp Launcher imports from that disc)
+// ---------------------------------------------------------------------------
+static int soundtrack_available(int soundtrack)
+{
+    if (soundtrack == SOUNDTRACK_ORIGINAL) return 1;
+    char list[64];
+    snprintf(list, sizeof(list), "Sound/alt/%s/AUDIO.TXT", g_soundtrackNames[soundtrack]);
+    return AssetBaseHasFile(-1, list);
+}
+
+static int dualshock_movies_available(void)
+{
+    return AssetBaseHasFile(-1, "Movie/DUALSHOCK/CAPCOM.mp4");
+}
+
+static void audio_apply(void)
+{
+    Sound_ApplyMix();
+    SetAssetAlternates(g_iSoundtrack != SOUNDTRACK_ORIGINAL ? g_soundtrackNames[g_iSoundtrack] : "",
+                       g_bDualShockMovies ? 1 : 0);
+}
+
+static void page_audio(unsigned int nav)
+{
+    char buf[16];
+    s_rowCount = 0;
+
+    OptRow* r = opt_row("OUTPUT", "MONO FOLDS THE MUSIC TO THE CENTRE");
+    opt_row_value(r, g_bAudioMono ? "MONO" : "STEREO", 1);
+
+    r = opt_row("MUSIC VOLUME", "THE ROOM MUSIC");
+    snprintf(buf, sizeof(buf), "%d", g_iBgmVolume);
+    opt_row_value(r, buf, 1);
+
+    r = opt_row("SOUND VOLUME", "EFFECTS AND VOICES");
+    snprintf(buf, sizeof(buf), "%d", g_iSeVolume);
+    opt_row_value(r, buf, 1);
+
+    static const char* const kSoundtrackLabel[SOUNDTRACK_COUNT] = { "ORIGINAL", "DUAL SHOCK",
+                                                                    "SATURN" };
+    int music = g_iSoundtrack != SOUNDTRACK_ORIGINAL;
+    for (int i = 1; i < SOUNDTRACK_COUNT; i++) music |= soundtrack_available(i);
+    r = opt_row("SOUNDTRACK", music ? "THE MUSIC OF ANOTHER RELEASE"
+                                    : "INSTALL ANOTHER SOUNDTRACK WITH THE LAUNCHER");
+    opt_row_value(r, kSoundtrackLabel[g_iSoundtrack], 1);
+    r->enabled = music;
+
+    const int movies = dualshock_movies_available();
+    r = opt_row("DUAL SHOCK MOVIES", movies ? "THE DUAL SHOCK VER. MOVIES, WITH ITS SCORE"
+                                            : "INSTALL THE DUAL SHOCK MOVIES (LAUNCHER)");
+    opt_row_value(r, g_bDualShockMovies ? "ON" : "OFF", 1);
+    r->enabled = movies || g_bDualShockMovies;
+
+    opt_row("BACK", "CHANGES APPLY AT ONCE");
+
+    int* cursor = &s_cursor[PAGE_AUDIO];
+    opt_move_cursor(cursor, nav);
+
+    const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
+    const int toggle = step != 0 || (nav & NAV_CONFIRM) != 0;
+    switch (*cursor) {
+    case 0:
+        if (toggle) { g_bAudioMono = !g_bAudioMono; audio_apply(); opt_sfx(SFX_TITLE_TYPE01); }
+        break;
+    case 1:
+    case 2:
+        if (step != 0) {
+            int* v = (*cursor == 1) ? &g_iBgmVolume : &g_iSeVolume;
+            const int nv = *v + step;
+            if (nv >= 0 && nv <= AUDIO_VOLUME_MAX) {
+                *v = nv;
+                audio_apply();
+                opt_sfx(SFX_TITLE_TYPE01);   // at the new SE level
+            }
+        }
+        break;
+    case 3:
+        if (toggle && music) {
+            const int dir = step < 0 ? SOUNDTRACK_COUNT - 1 : 1;
+            do {
+                g_iSoundtrack = (g_iSoundtrack + dir) % SOUNDTRACK_COUNT;
+            } while (!soundtrack_available(g_iSoundtrack));
+            audio_apply();
+            bgm_reload_soundtrack();     // the music playing now, not the next room's
+            opt_sfx(SFX_TITLE_TYPE01);
+        }
+        break;
+    case 4:
+        if (toggle && (movies || g_bDualShockMovies)) {
+            g_bDualShockMovies = !g_bDualShockMovies;
+            audio_apply();
+            opt_sfx(SFX_TITLE_TYPE01);
+        }
+        break;
+    case 5:
+        if (nav & NAV_CONFIRM) { opt_goto(PAGE_ROOT); return; }
+        break;
     }
+    if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
+
+    opt_draw_frame("OPTIONS - AUDIO");
+    opt_draw_rows(*cursor, 288);
 }
 
 // ---------------------------------------------------------------------------
 // GAME
 // ---------------------------------------------------------------------------
-// A probe against the tree of region `jpn`, whatever is running: the overlay
-// folder depends on the region too (SATURN vs SATURN_JPN, AssetPath.cpp).
+// A probe against what language `jpn` would run on, whatever is running:
+// AssetBaseHasFile picks that language's tree.
 static int probe_in_region(int jpn, const char* overlay, const char* rel)
 {
-    const int running = GetAssetVersion();
-    if (running != jpn) SetAssetVersion(jpn ? "JPN" : "USA");
+    const int running = Locale_IsJapanese();
+    char saved[32];
+    snprintf(saved, sizeof(saved), "%s", Locale_Id());
+    if (running != jpn) Locale_Set(jpn ? "ja_jp" : "en_us");
     const int present = (overlay != NULL) ? AssetOverlayHasFile(overlay, rel)
                                           : AssetBaseHasFile(jpn, rel);
-    if (running != jpn) SetAssetVersion(running ? "JPN" : "USA");
+    if (running != jpn) Locale_Set(saved);
     return present;
+}
+
+// The locale id the GAME page writes for its language choice: the one running
+// when the choice is unchanged (a BIO tree may run any locale it carries).
+static const char* cfg_locale_id(void)
+{
+    return s_cfgLocale;
+}
+
+static void cfg_locale_set(const char* id)
+{
+    snprintf(s_cfgLocale, sizeof(s_cfgLocale), "%s", id);
+    s_cfgRegion = Locale_IdIsJapanese(id) ? 1 : 0;
+}
+
+static void cfg_locale_init(void)
+{
+    cfg_locale_set(Locale_Id());
+}
+
+// The label of the language picked on the GAME page.
+static const char* cfg_locale_name(void)
+{
+    const int i = Locale_IndexOf(s_cfgLocale);
+    if (i >= 0) return Locale_NameAt(i);
+    return s_cfgRegion ? "JAPANESE" : "ENGLISH";
+}
+
+// Step the GAME page's language. A BIO tree runs every locale it lists; a
+// USA / JPN tree runs only its own, so there the choice is the other PC tree
+// (the stock English / Japanese switch). Returns 0 when nothing else is there.
+static int cfg_locale_step(int d)
+{
+    if (GetAssetTree() != ASSET_TREE_BIO) {
+        if (!region_available(!s_cfgRegion)) return 0;
+        cfg_locale_set(s_cfgRegion ? "en_us" : "ja_jp");
+        return 1;
+    }
+    const int n = Locale_Count();
+    if (n < 2) return 0;
+    int i = Locale_IndexOf(s_cfgLocale);
+    i = (i < 0) ? 0 : (i + n + d) % n;
+    cfg_locale_set(Locale_IdAt(i));
+    return 1;
 }
 
 static int region_available(int jpn)
@@ -1018,14 +1473,14 @@ static void page_game(unsigned int nav)
     if (s_restarting) nav = 0;
 
     s_rowCount = 0;
-    const int restart = (s_cfgMode != g_GameMode) || (s_cfgRegion != GetAssetVersion()) ||
+    const int restart = (s_cfgMode != g_GameMode) || (strcmp(s_cfgLocale, Locale_Id()) != 0) ||
                         (s_cfgHd != (HdTextures_ReplaceEnabled() ? 1 : 0));
 
     OptRow* r = opt_row("GAME MODE", "WHICH RELEASE TO PLAY. NEEDS RESTART");
     opt_row_value(r, mode_label(s_cfgMode), 1);
 
-    r = opt_row("REGION", "USA OR JAPAN ASSETS. NEEDS A RESTART");
-    opt_row_value(r, s_cfgRegion ? "JAPAN" : "USA", 1);
+    r = opt_row("LANGUAGE", "TEXT LANGUAGE. NEEDS A RESTART");
+    opt_row_value(r, cfg_locale_name(), 1);
 
     const int creditsOk = ps1_credits_available();
     r = opt_row("PS1 ENDING CREDITS", g_bDcMode ? "ALWAYS ON IN THE DIRECTOR'S CUT"
@@ -1056,7 +1511,7 @@ static void page_game(unsigned int nav)
     opt_row_value(r, s_cfgHd ? "ON" : "OFF", 1);
 
     r = opt_row("APPLY AND RESTART", restart ? "RESTART THE GAME NOW WITH THE NEW SETTINGS"
-                                             : "MODE, REGION AND HD MODE ARE UNCHANGED");
+                                             : "MODE, LANGUAGE AND HD MODE ARE UNCHANGED");
     r->enabled = restart;
     opt_row("BACK", NULL);
 
@@ -1083,8 +1538,7 @@ static void page_game(unsigned int nav)
             break;
         }
         case 1:
-            if (region_available(!s_cfgRegion)) {
-                s_cfgRegion = !s_cfgRegion;
+            if (cfg_locale_step((step != 0) ? step : 1)) {
                 // The mode's overlay may not exist for the other region.
                 if (!mode_available(s_cfgMode, s_cfgRegion)) s_cfgMode = GAME_MODE_OG;
                 opt_sfx(SFX_TITLE_TYPE01);
@@ -1107,7 +1561,7 @@ static void page_game(unsigned int nav)
             // restart is asked for: the exit-time save does not write the
             // mode or the region (ConfigFile.h).
             if ((nav & NAV_CONFIRM) && !s_restarting) {
-                ConfigFile_SaveGameSettings(s_cfgMode, s_cfgRegion);
+                ConfigFile_SaveGameSettings(s_cfgMode, cfg_locale_id());
                 if (s_previewDirty) bonus_save();
                 s_restarting = 1;
                 opt_sfx(SFX_TITLE_TYPE02);
@@ -1133,15 +1587,15 @@ static void page_game(unsigned int nav)
 // ---------------------------------------------------------------------------
 // BONUS
 // ---------------------------------------------------------------------------
-static const unsigned char kCharModelId[BONUS_CHAR_COUNT] = { CHAR_CHRIS, CHAR_JILL, CHAR_REBECCA };
+static const unsigned char kCharModelId[OUTFIT_CHAR_COUNT] = { CHAR_CHRIS, CHAR_JILL, CHAR_REBECCA };
 
 // Who is shown aiming each bonus weapon, and the item id they hold (the same
 // items bonus_grant_start_weapons gives).
 static const int kWeaponOwner[BONUS_WEAPON_COUNT] = {
-    BONUS_CHAR_CHRIS,   // rocket launcher
-    BONUS_CHAR_JILL,    // Colt Python
-    BONUS_CHAR_JILL,    // Ingram
-    BONUS_CHAR_CHRIS,   // Minimi
+    OUTFIT_CHAR_CHRIS,   // rocket launcher
+    OUTFIT_CHAR_JILL,    // Colt Python
+    OUTFIT_CHAR_JILL,    // Ingram
+    OUTFIT_CHAR_CHRIS,   // Minimi
 };
 static const int kWeaponItem[BONUS_WEAPON_COUNT] = {
     ITEM_ROCKET_LAUNCHER, ITEM_COLT_PYTHON_MAG, ITEM_INGRAM, ITEM_MINIMI,
@@ -1197,7 +1651,7 @@ static void preview_scene_setup(void)
 
 // Load `character` wearing `outfit` into the player entity. The same call the
 // game makes when it starts (SetupCharacterData, 0x00494fc0), with the outfit
-// forced through Bonus.cpp's preview override instead of the saved choice.
+// forced through Outfits.cpp's preview override instead of the saved choice.
 // `weaponItem` is an item id to hold aimed (0 = empty-handed, standing).
 static void preview_load(int character, int outfit, int weaponItem)
 {
@@ -1211,9 +1665,9 @@ static void preview_load(int character, int outfit, int weaponItem)
     g_EquippedItemId = weaponItem != 0 ? 1 : 0;
     if (weaponItem != 0) g_itemboxSlots[48].Id = (unsigned char)weaponItem;
     g_playerEntity.id = kCharModelId[character];
-    bonus_preview_outfit(outfit);
+    outfit_preview(outfit);
     SetupCharacterData();
-    bonus_preview_outfit(-1);
+    outfit_preview(-1);
     g_itemboxSlots[48].Id = savedSlotId;
     g_EquippedItemId = savedEquipped;
 
@@ -1276,30 +1730,68 @@ static void preview_draw(void)
 
 static int outfit_step(int character, int outfit, int d)
 {
-    for (int i = 0; i < BONUS_OUTFIT_COUNT; i++) {
-        outfit = (outfit + BONUS_OUTFIT_COUNT + d) % BONUS_OUTFIT_COUNT;
-        if (bonus_outfit_available(character, outfit)) return outfit;
+    const int n = outfit_count(character);
+    for (int i = 0; i < n; i++) {
+        outfit = (outfit + n + d) % n;
+        if (outfit_unlocked(character, outfit)) return outfit;
     }
-    return BONUS_OUTFIT_DEFAULT;
+    return OUTFIT_DEFAULT;
 }
 
 static int outfit_choices(int character)
 {
     int n = 0;
-    for (int o = 0; o < BONUS_OUTFIT_COUNT; o++) {
-        if (bonus_outfit_available(character, o)) n++;
+    for (int o = 0; o < outfit_count(character); o++) {
+        if (outfit_unlocked(character, o)) n++;
     }
     return n;
+}
+
+// `text` in at most `cells` characters, UTF-8 sequences kept whole.
+static void opt_clip(const char* text, int cells, char* out, size_t outSize)
+{
+    size_t n = 0;
+    int used = 0;
+    while (text[n] != '\0' && n + 1 < outSize) {
+        if ((text[n] & 0xC0) != 0x80 && used++ == cells) break;
+        n++;
+    }
+    while (text[n] != '\0' && n > 0 && (text[n] & 0xC0) == 0x80) n--;
+    memcpy(out, text, n);
+    out[n] = '\0';
+}
+
+// An outfit's name under the preview, on two lines when it needs them.
+static void draw_preview_label(const char* text)
+{
+    const int cells = 14;       // the panel right of the rule
+    char line[2][64];
+    const char* rest = text;
+    line[1][0] = '\0';
+    opt_clip(text, cells, line[0], sizeof(line[0]));
+    if (strlen(line[0]) < strlen(text)) {
+        char* space = strrchr(line[0], ' ');
+        if (text[strlen(line[0])] != ' ' && space != NULL) *space = '\0';
+        rest = text + strlen(line[0]);
+        while (*rest == ' ') rest++;
+        opt_clip(rest, cells, line[1], sizeof(line[1]));
+    }
+    for (int i = 0; i < 2; i++) {
+        opt_text_centre(PREVIEW_CENTER_X - opt_cells(line[i]) * 4, 200 + i * 9, COL_DISABLED,
+                        "%s", line[i]);
+    }
 }
 
 static void page_bonus(unsigned int nav)
 {
     s_rowCount = 0;
-    for (int c = 0; c < BONUS_CHAR_COUNT; c++) {
+    for (int c = 0; c < OUTFIT_CHAR_COUNT; c++) {
         const int choices = outfit_choices(c);
-        OptRow* r = opt_row(bonus_character_name(c), choices > 1 ? NULL
+        OptRow* r = opt_row(outfit_character_name(c), choices > 1 ? NULL
                                                         : "NO OTHER OUTFIT UNLOCKED YET");
-        opt_row_value(r, bonus_outfit_name(bonus_outfit_get(c)), choices > 1);
+        char name[sizeof(r->value)];
+        opt_clip(outfit_short_name(c, outfit_get(c)), 11, name, sizeof(name));
+        opt_row_value(r, name, choices > 1);
     }
     s_bonusWeaponCount = 0;
     for (int w = 0; w < BONUS_WEAPON_COUNT; w++) {
@@ -1316,12 +1808,12 @@ static void page_bonus(unsigned int nav)
 
     const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
     const int toggle = step != 0 || (nav & NAV_CONFIRM) != 0;
-    if (*cursor < BONUS_CHAR_COUNT) {
+    if (*cursor < OUTFIT_CHAR_COUNT) {
         if (toggle && s_rows[*cursor].arrows) {
-            const int now = bonus_outfit_get(*cursor);
+            const int now = outfit_get(*cursor);
             const int next = outfit_step(*cursor, now, step != 0 ? step : 1);
             if (next != now) {
-                bonus_outfit_set(*cursor, next);
+                outfit_set(*cursor, next);
                 s_previewDirty = 1;
                 opt_sfx(SFX_TITLE_TYPE01);
             }
@@ -1330,7 +1822,7 @@ static void page_bonus(unsigned int nav)
         }
     } else if (*cursor < backRow) {
         if (toggle) {
-            const int w = s_bonusWeapons[*cursor - BONUS_CHAR_COUNT];
+            const int w = s_bonusWeapons[*cursor - OUTFIT_CHAR_COUNT];
             bonus_weapon_set_enabled(w, !bonus_weapon_enabled(w));
             s_previewDirty = 1;
             opt_sfx(SFX_TITLE_TYPE01);
@@ -1343,15 +1835,15 @@ static void page_bonus(unsigned int nav)
 
     // The model beside the list: the character the cursor is on, in the outfit
     // chosen for them. On a weapon row the last one shown stays.
-    if (*cursor < BONUS_CHAR_COUNT) {
-        preview_load(*cursor, bonus_outfit_get(*cursor), 0);
+    if (*cursor < OUTFIT_CHAR_COUNT) {
+        preview_load(*cursor, outfit_get(*cursor), 0);
     } else if (*cursor < backRow) {
         // A weapon row: its owner, in their chosen outfit, aiming it.
-        const int w = s_bonusWeapons[*cursor - BONUS_CHAR_COUNT];
+        const int w = s_bonusWeapons[*cursor - OUTFIT_CHAR_COUNT];
         const int who = kWeaponOwner[w];
-        preview_load(who, bonus_outfit_get(who), kWeaponItem[w]);
+        preview_load(who, outfit_get(who), kWeaponItem[w]);
     } else if (!s_previewReady) {
-        preview_load(BONUS_CHAR_CHRIS, bonus_outfit_get(BONUS_CHAR_CHRIS), 0);
+        preview_load(OUTFIT_CHAR_CHRIS, outfit_get(OUTFIT_CHAR_CHRIS), 0);
     }
 
     opt_draw_frame("OPTIONS - BONUS");
@@ -1363,13 +1855,13 @@ static void page_bonus(unsigned int nav)
                  "NO WEAPON UNLOCKED YET");
     }
     if (s_previewChar >= 0) {
-        const char* who = bonus_character_name(s_previewChar);
-        const char* what = bonus_outfit_name(s_previewOutfit);
-        if (s_previewWeaponItem != 0 && *cursor >= BONUS_CHAR_COUNT && *cursor < backRow) {
-            what = bonus_weapon_name(s_bonusWeapons[*cursor - BONUS_CHAR_COUNT]);
+        const char* who = outfit_character_name(s_previewChar);
+        const char* what = outfit_name(s_previewChar, s_previewOutfit);
+        if (s_previewWeaponItem != 0 && *cursor >= OUTFIT_CHAR_COUNT && *cursor < backRow) {
+            what = bonus_weapon_name(s_bonusWeapons[*cursor - OUTFIT_CHAR_COUNT]);
         }
         opt_text_centre(PREVIEW_CENTER_X - (int)strlen(who) * 4, 30, COL_NORMAL, "%s", who);
-        opt_text_centre(PREVIEW_CENTER_X - (int)strlen(what) * 4, 202, COL_DISABLED, "%s", what);
+        draw_preview_label(opt_tr(what));
     }
     preview_draw();
 }
@@ -1390,11 +1882,11 @@ void game_options_state(void)
     CenterScreenOrigin();
 
     bonus_load();
-    bonus_refresh();
+    outfits_refresh();
     if (!s_cfgInit) {
         s_cfgInit = 1;
         s_cfgMode = g_GameMode;
-        s_cfgRegion = GetAssetVersion();
+        cfg_locale_init();
         s_cfgHd = HdTextures_ReplaceEnabled() ? 1 : 0;
     }
     display_build_resolutions();
@@ -1410,6 +1902,9 @@ void game_options_state(void)
     s_previewDirty = 0;
     // Whatever was held to get here must be released before it counts.
     s_navPrev = ~0u;
+    s_tabPrev = ~0u;
+    s_devPadPrev = ~0u;
+    s_devKeyPrev = 1;
     s_navRepeat = 0;
     s_swallowInput = 1;
 
@@ -1425,6 +1920,7 @@ void game_options_state(void)
         switch (s_page) {
         case PAGE_DISPLAY: page_display(nav); break;
         case PAGE_INPUT:   page_input(nav);   break;
+        case PAGE_AUDIO:   page_audio(nav);   break;
         case PAGE_GAME:    page_game(nav);    break;
         case PAGE_BONUS:   page_bonus(nav);   break;
         default:           page_root(nav);    break;
@@ -1436,9 +1932,9 @@ void game_options_state(void)
     bgm_stop_group();
     opt_sfx_free();
     display_apply();
-    ConfigFile_SaveGameSettings(s_cfgMode, s_cfgRegion);
+    ConfigFile_SaveGameSettings(s_cfgMode, cfg_locale_id());
     if (s_previewDirty) bonus_save();
-    bonus_preview_outfit(-1);
+    outfit_preview(-1);
 
     // The title rebuilds its menu on entry; its EXTRA row depends on the
     // Battle Game toggle just edited.
@@ -1478,7 +1974,7 @@ void ingame_options_menu(void)
     if (!s_cfgInit) {
         s_cfgInit = 1;
         s_cfgMode = g_GameMode;
-        s_cfgRegion = GetAssetVersion();
+        cfg_locale_init();
         s_cfgHd = HdTextures_ReplaceEnabled() ? 1 : 0;
     }
     display_build_resolutions();
@@ -1490,6 +1986,9 @@ void ingame_options_menu(void)
     s_capture = 0;
     // The chord that opened the menu must be released before anything counts.
     s_navPrev = ~0u;
+    s_tabPrev = ~0u;
+    s_devPadPrev = ~0u;
+    s_devKeyPrev = 1;
     s_navRepeat = 0;
     s_swallowInput = 1;
 
@@ -1506,6 +2005,7 @@ void ingame_options_menu(void)
         switch (s_page) {
         case PAGE_DISPLAY: page_display(nav);       break;
         case PAGE_INPUT:   page_input(nav);         break;
+        case PAGE_AUDIO:   page_audio(nav);         break;
         default:           page_root_ingame(nav);   break;
         }
         Task_sleep(1);
@@ -1515,6 +2015,8 @@ void ingame_options_menu(void)
     // options_menu_exit), then the game is put back.
     opt_sfx_free();
     display_apply();
+    // Port-added: the AUDIO page and the pad rows; never [Game] Mode here.
+    ConfigFile_SaveSoundSettings();
     StMask(0, 3);
     set_fading(2, 0x800);
     g_main_state_flags = (g_main_state_flags & ~MSF_SCREEN_MODE_MASK) | MSF_SCREEN_STANDALONE;

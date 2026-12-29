@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "Globals.h"
+#include "game/Vibration.h"
 #include "platform/platform.h"
 #include "system/AssetPath.h"
 #include "system/ConfigFile.h"
@@ -66,6 +67,54 @@ BOOL plat_display_desktop_size(int* width, int* height)
 }
 
 // ---------------------------------------------------------------------------
+// Window icon: icon.ico beside the binary, as on Windows (LoadGameIcon in
+// platform/win32/main.cpp). Only the uncompressed 32-bit pictures the launcher
+// writes are read; of those the largest up to 128 pixels is used.
+// ---------------------------------------------------------------------------
+static unsigned int IconU32(const unsigned char* p)
+{
+    return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsigned int)p[3] << 24);
+}
+
+static void SetWindowIconFromFile(SDL_Window* window)
+{
+    char path[PATH_MAX];
+    if (!plat_exe_dir(path, sizeof(path) - 16)) return;
+    strcat(path, "/icon.ico");
+    size_t size = 0;
+    unsigned char* file = (unsigned char*)plat_file_read_all(path, &size);
+    if (file == NULL) return;
+
+    const unsigned char* best = NULL;
+    int side = 0;
+    const int count = size >= 6 && IconU32(file) == 0x00010000 ? file[4] | (file[5] << 8) : 0;
+    for (int i = 0; i < count && 6 + ((size_t)i + 1) * 16 <= size; ++i) {
+        const unsigned char* entry = file + 6 + i * 16;
+        const size_t len = IconU32(entry + 8), at = IconU32(entry + 12);
+        if (at > size || len > size - at || len < 40) continue;
+        const unsigned char* dib = file + at;
+        const int w = (int)IconU32(dib + 4);
+        // The height counts the transparency mask below the picture as well.
+        if (IconU32(dib) != 40 || IconU32(dib + 12) != (1 | (32 << 16)) ||
+            IconU32(dib + 16) != 0 || w <= side || w > 128 ||
+            (int)IconU32(dib + 8) != w * 2 || len < 40 + (size_t)w * w * 4) continue;
+        best = dib + 40;
+        side = w;
+    }
+    SDL_Surface* icon = best == NULL ? NULL
+        : SDL_CreateRGBSurfaceWithFormat(0, side, side, 32, SDL_PIXELFORMAT_BGRA32);
+    if (icon != NULL) {
+        for (int y = 0; y < side; ++y) {   // bottom row first
+            memcpy((unsigned char*)icon->pixels + y * icon->pitch,
+                   best + (size_t)(side - 1 - y) * side * 4, (size_t)side * 4);
+        }
+        SDL_SetWindowIcon(window, icon);
+        SDL_FreeSurface(icon);
+    }
+    free(file);
+}
+
+// ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
@@ -115,6 +164,7 @@ int main(int argc, char** argv)
     // the Windows build, so settings travel between them.
     ConfigFile_EnsureExists();
     ConfigFile_Load();
+    AssetPath_RequireTree();   // no game data, no game
 
     const int width  = (int)g_dwScreenWidth;
     const int height = (int)g_dwScreenHeight;
@@ -138,6 +188,7 @@ int main(int argc, char** argv)
         SDL_Quit();
         return 1;
     }
+    SetWindowIconFromFile(window);
     if (g_bFullScreen) {
         SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
     }
@@ -236,6 +287,7 @@ int main(int argc, char** argv)
                 else if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     g_bWindowFocused = FALSE;
                     PauseSounds();
+                    Vib_Reset();    // port-added: no motor left running unfocused
                 }
                 else if (e.window.event == SDL_WINDOWEVENT_CLOSE) running = 0;
                 else if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {

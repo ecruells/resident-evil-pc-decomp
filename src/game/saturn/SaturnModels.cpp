@@ -18,7 +18,7 @@
 #define SATURN_COSTUME_INDEX_1  0x33
 #define SATURN_COSTUME_INDEX_2  0x34
 
-// Whether the migrator wrote the outfit's file. [outfit 0/1][block 0/1], probed
+// Whether the launcher wrote the outfit's file. [outfit 0/1][block 0/1], probed
 // once: a missing file would make LoadEntityEMD read -1 bytes (LoadFile failure
 // corrupts its callers), so the remap is simply not taken.
 static int saturn_outfit_file_present(int outfit, int jillBlock)

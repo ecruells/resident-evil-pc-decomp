@@ -2,6 +2,7 @@
 #include "saturn/SaturnBattle.h"
 #include "saturn/SaturnTick.h"      // the Tick stage's bitten machine (entry 44)
 #include "../Globals.h"
+#include "Vibration.h"
 #include "../marni/MarniSystem.h"
 #include <cstdio>
 #include <cstdlib>
@@ -146,6 +147,10 @@ void player_anim_dispatch_4c2ac8(void) {
         g_playerEntity.unk_bf = 0;
         g_playerEntity.attackAnim = g_playerEntity.isBeingAttackedFlag - 1;
         g_playerEntity.unk_bc = 0xb4;
+        // Port-added, Dual Shock Ver. 0x80043c44: a long swell and fade.
+        Vib_Small(0xf, 0);
+        Vib_LargeRamp(0x14, 0, 0xfa, 0);
+        Vib_LargeRamp(0x50, 0xfa, 0, 0x14);
         g_playerEntity.unk_8c = 3;
         g_message_flags &= 0xffbf;
         g_playerEntity.jointsStructs[1].flags |= 8;
@@ -298,6 +303,9 @@ static void player_anim_knockdown_recover(void)
         g_playerEntity.unk_8c = 4;
         g_playerEntity.move_speed_current = 1000;
         Play3DSnd(3, 2, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t[0]);
+        // Port-added, Dual Shock Ver. STAGE4 0x80123a94 (Plant 42's player side): the fall.
+        Vib_Large(10, 250, 0);
+        Vib_LargeRamp(10, 250, 0, 10);
         // fall through
     case 1: {
         g_playerEntity.move_speed_current =
@@ -362,6 +370,9 @@ static void player_anim_knockdown_recover(void)
         g_playerEntity.unk_8c = 3;
         Play3DSnd(2, 0x1a, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t[0]);
         Play3DSnd(3, 2, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t[0]);
+        // Port-added, Dual Shock Ver. STAGE4 0x8012408c: the wall.
+        Vib_Large(5, 250, 0);
+        Vib_LargeRamp(30, 250, 0, 5);
         player_anim_effects_at_joints(5, 8, -1, -1, 9, 0x16, -400);
         player_anim_effects_at_joints(0, 3, 6, -1, 9, 0x11, -400);
         // fall through
@@ -406,6 +417,9 @@ static void player_anim_knockdown_recover(void)
 static void player_anim_grabbed(void)
 {
     JointStruct* joints = g_playerEntity.jointsStructs;
+    // Port-added (Dual Shock Ver. STAGE4 0x80124260): the Dual Shock rumbles on the
+    // first frame of the case 2 / case 4 arms, which here fall into the shared body.
+    bool armEntered = false;
 
     switch (g_playerEntity.action_state) {
     case 0:
@@ -414,6 +428,8 @@ static void player_anim_grabbed(void)
         g_playerEntity.animation_frame_id = 0;
         g_playerEntity.unk_bf = 0;
         g_playerEntity.attackAnim = 0;
+        Vib_Large(10, 120, 0);      // 0x801242e0
+        Vib_Large(20, 120, 20);
         // fall through
     case 1:
         g_playerEntity.action_state = (unsigned char)(g_playerEntity.action_state +
@@ -424,9 +440,13 @@ static void player_anim_grabbed(void)
         g_playerEntity.attackAnim = 1;
         g_playerEntity.action_state = 3;
         g_playerEntity.unk_8c = 3;
+        armEntered = true;
         // fall through
     case 3:
         Joint_move(0, g_playerEntity.emdScratchPtr1, g_playerEntity.emdScratchPtr2, 0x400);
+        if (armEntered && g_playerEntity.animation_frame_id == 0) {
+            Vib_Large(10, 150, 0);  // 0x801243e8
+        }
         return;
     case 4:
         g_playerEntity.action_state = 5;
@@ -434,9 +454,15 @@ static void player_anim_grabbed(void)
         g_playerEntity.unk_8c = 3;
         g_playerEntity.animation_frame_id = 0;
         g_playerEntity.unk_bf = 0;
+        armEntered = true;
         // fall through
     case 5:
         Joint_move(0, g_playerEntity.emdScratchPtr1, g_playerEntity.emdScratchPtr2, 0x400);
+        if (armEntered && g_playerEntity.animation_frame_id == 0) {
+            Vib_Large(10, 200, 0);  // 0x8012448c
+            Vib_Small(20, 0);
+            Vib_Large(10, 120, 10);
+        }
         return;
     case 6: {
         JointStruct* head = joints + 2;
@@ -466,6 +492,10 @@ static void player_anim_thrown(void)
         if (g_playerEntity.health < 0) {
             Play3DSnd(3, 3, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t[0]);
         }
+        // Port-added, Dual Shock Ver. STAGE4 0x8012474c: thrown.
+        Vib_Small(10, 0);
+        Vib_Large(10, 250, 0);
+        Vib_LargeRamp(30, 250, 0, 10);
         // fall through
     case 1:
         if (g_playerEntity.animation_frame_id == 1) {
@@ -509,6 +539,9 @@ static void player_anim_thrown(void)
         g_playerEntity.move_speed_current = 500;
         Play3DSnd(3, 1, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t[0]);
         Play3DSnd(2, 0x19, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t[0]);
+        // Port-added, Dual Shock Ver. STAGE4 0x80124b18: lands.
+        Vib_Large(10, 250, 0);
+        Vib_LargeRamp(30, 250, 0, 10);
         // fall through
     case 6:
         if (g_playerEntity.animation_frame_id == 5 || g_playerEntity.animation_frame_id == 7) {
@@ -606,6 +639,11 @@ void player_anim_dispatch_4ba360(void) {
         Play3DSnd(4, 0, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t);
         g_playerEntity.flags |= 4;
         g_playerEntity.attackDirection = 0xf;
+        // Port-added, Dual Shock Ver. STAGE4 0x801233a4: the player's head comes off.
+        Vib_LargeRamp(30, 0, 250, 0);
+        Vib_Small(6, 0);
+        Vib_Small(8, 15);
+        Vib_Small(6, 25);
         // fall through
     case 1:
         if (g_playerEntity.attackDirection != 0) {
@@ -636,6 +674,10 @@ void player_anim_dispatch_4ba360(void) {
                     g_playerPosScratch.pad = deadData[8];
                 }
                 Effect_CreateBillboard(0, 3, 0, &pJVar5[2].world, &g_playerPosScratch, 0);
+                // Port-added, Dual Shock Ver. STAGE4 0x801236d8: the head hits the floor.
+                Vib_Small(10, 0);
+                Vib_Large(20, 250, 0);
+                Vib_LargeRamp(30, 250, 0, 20);
             }
         }
         break;
@@ -781,6 +823,10 @@ void player_anim_dispatch_4c10b0(void) {
         g_playerEntity.move_speed_current = 200;
         g_playerEntity.animation_frame_id = 0;
         g_playerEntity.unk_bf = 0;
+        // Port-added, Dual Shock Ver. STAGE5 0x801171c0: the Chimera drops the
+        // player (this is the player side of its grab, animation 6 frame 9).
+        Vib_Large(8, 250, 27);
+        Vib_LargeRamp(40, 200, 0, 42);
         // fall through
     case 1:
         if (g_playerEntity.animation_frame_id < 0x24) {
@@ -875,6 +921,9 @@ void player_anim_dispatch_4c10b0(void) {
         g_playerEntity.attackDirection = 0x5a;
         BillboardSetColor(&g_playerEntity.pushVelocity, 1, 2, 0x00ffff50);
         BillboardSetSize(&g_playerEntity.pushVelocity, 0, 0);
+        // Port-added, Dual Shock Ver. STAGE5 0x8011774c: the death throes.
+        Vib_LargeRamp(10, 100, 0, 0);
+        Vib_LargeRamp(90, 100, 0, 10);
         // fall through
     case 9:
         BillboardAdjSize(&g_playerEntity.pushVelocity, 0x14, 0x14);
@@ -955,6 +1004,9 @@ void player_anim_enemy_interact(void) {
         g_playerEntity.animation_frame_id = 0;
         g_playerEntity.unk_bf = 0;
         g_playerEntity.unk_8c = 0;
+        // Port-added, Dual Shock Ver. STAGE3 0x80128978: the Tyrant's grip.
+        Vib_Large(8, 80, 0);
+        Vib_Small(15, 6);
     } else if (g_playerEntity.action_state == 1) {
         if (g_playerEntity.animation_frame_id == 8) {
             Play3DSnd(3, 3, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t);
@@ -964,6 +1016,14 @@ void player_anim_enemy_interact(void) {
             JointApplyColorTint(joints + 2,  0x30, 0x80820, &DAT_00606060);
             JointApplyColorTint(joints + 9,  0x30, 0x80820, &DAT_00606060);
             JointApplyColorTint(joints + 12, 0x30, 0x80820, &DAT_00606060);
+            // Port-added, Dual Shock Ver. STAGE3 0x80128b2c: the impaled player.
+            Vib_LargeRamp(30, 80, 200, 5);
+            Vib_LargeRamp(90, 200, 0, 35);
+        }
+        if (g_playerEntity.animation_frame_id == 0x5c) {
+            // Port-added, Dual Shock Ver. STAGE3 0x80128c2c
+            Vib_Large(5, 150, 0);
+            Vib_LargeRamp(30, 150, 0, 5);
         }
         {
             // g_deadMoveValue fields: 0x14/0x18/0x1c/0x20 = deadData[5..8]
@@ -2601,6 +2661,19 @@ static void player_footstep_snd(int variant)
     PlayEntitySnd(0);
 }
 
+// Port-added, the Dual Shock Ver. (SLUS_007.47): a footstep inside an effect
+// zone (MSF2_EFFECT_ZONE, the wading/dust room action) thumps the large motor
+// - a ramp up to `peak` over `up` frames, then down over `down`. The walk
+// (0x8003db1c: 20/70/10), the run (0x8003e228: 15/70/10) and the fast run
+// (0x8003e608: 8/80/15) each call it on their footfall frames.
+static void player_footstep_vib(int up, int peak, int down)
+{
+    if ((g_main_state_flags2 & MSF2_EFFECT_ZONE) != 0) {
+        Vib_LargeRamp(up, 0, peak, 0);
+        Vib_LargeRamp(down, peak, 0, up);
+    }
+}
+
 // ============================================================================
 // player_ctrl_behavior_walk (0x00495a70)
 // action_behavior 1/2/3 — walking forward. Three-step state machine: start, run,
@@ -2652,8 +2725,8 @@ static void player_ctrl_behavior_walk(void)
 
     unsigned char frame = g_playerEntity.animation_frame_id;
     if (g_playerEntity.attackDirection == 0) {
-        if (frame == 0x08) { player_footstep_snd(0); }
-        if (frame == 0x16) { player_footstep_snd(-4); }
+        if (frame == 0x08) { player_footstep_snd(0); player_footstep_vib(0x14, 0x46, 10); }
+        if (frame == 0x16) { player_footstep_snd(-4); player_footstep_vib(0x14, 0x46, 10); }
     }
 
     short prevCounter = (short)g_playerEntity.attackDirection;
@@ -2807,6 +2880,7 @@ static void player_ctrl_behavior_run(void)
         }
         if (g_playerEntity.attackDirection == 0 && (frame == 0x08 || frame == 0x16)) {
             player_footstep_snd(0);
+            player_footstep_vib(0xf, 0x46, 10);
         }
         // NOTE: the original's second test is `(frame > 4) || (frame < 8)`, which is
         // always true, so move_speed_current is unconditionally 0x40 here. Kept as
@@ -2826,6 +2900,7 @@ static void player_ctrl_behavior_run(void)
         if ((frame == 0x07 || frame == 0x1b) && g_playerEntity.unk_bf == 1 &&
             g_playerEntity.attackDirection == 0) {
             player_footstep_snd(-4);
+            player_footstep_vib(0xf, 0x46, 10);
         }
         g_playerEntity.move_speed_current = 0x3c;
     }
@@ -3438,8 +3513,8 @@ static void player_behavior_0d_run(void)
         // fall through
     case 1: {
         if (g_playerEntity.attackDirection == 0) {
-            if (g_playerEntity.animation_frame_id == 0x00) { PlayEntitySnd(1); }
-            if (g_playerEntity.animation_frame_id == 0x0a) { PlayEntitySnd(1); }
+            if (g_playerEntity.animation_frame_id == 0x00) { PlayEntitySnd(1); player_footstep_vib(8, 0x50, 0xf); }
+            if (g_playerEntity.animation_frame_id == 0x0a) { PlayEntitySnd(1); player_footstep_vib(8, 0x50, 0xf); }
         }
         short prevCounter = (short)g_playerEntity.attackDirection;
         g_playerEntity.move_speed_current = 0xd2;
@@ -3624,6 +3699,10 @@ static void player_behavior_10_push(void)
             unsigned char sndId = (unsigned char)(
                 0x17 - ((*(unsigned char*)(DAT_00ae9ee8 + 1) & 0x40) == 0));
             Play3DSnd(2, sndId, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t);
+            // Port-added, Dual Shock Ver. 0x80040438: the push starts with a thump.
+            Vib_Small(1, 0);
+            Vib_Large(3, 0x78, 0);
+            Vib_LargeRamp(0xf, 0x78, 0, 3);
             return;
         }
         break;
@@ -3736,6 +3815,12 @@ static void player_behavior_0b_ladder(void)
                         g_playerDisplacement = 0x708;
                     }
                     g_playerEntity.pushVelocity.z += (short)g_playerDisplacement;
+                }
+                // Port-added, Dual Shock Ver. 0x8003eeac: the feet land.
+                if (g_playerEntity.animation_frame_id == 0x18) {
+                    Vib_Small(2, 0);
+                    Vib_Large(9, 0x78, 0);
+                    Vib_Small(1, 3);
                 }
                 if (g_playerEntity.animation_frame_id != 0x1a) {
                     goto ladder_step_done;
@@ -4556,6 +4641,31 @@ static void player_behavior_13_gun_raise(void)
 // starts the auto-aim fire (0x14) or the magnum-FX fire (0x18), locks a
 // special-weapon target (0x1a), and steers with the D-pad sides.
 // ============================================================================
+// Port-added, the Dual Shock Ver. (SLUS_007.47 0x80041500): every shot kicks
+// both motors, from a per-weapon table at 0x800953ec (10-byte rows, weapon id
+// minus 2): kick frames, (unused here), ramp from, ramp to, ramp frames. The
+// ramp starts as the kick ends. The PC-only weapon ids (0x6f+) have no row;
+// their rumble is per round, in the autoaim_holdfire special-weapon branch.
+static void player_fire_vib(unsigned int weaponId)
+{
+    static const short kFireVib[9][5] = {
+        { 3,  6,   0, 0,  0 },    // 2  handgun
+        { 3,  9, 250, 0,  5 },    // 3  shotgun
+        { 3, 11, 250, 0,  5 },    // 4
+        { 3, 11, 250, 0,  5 },    // 5
+        { 3, 15,   0, 0,  0 },    // 6  flamethrower (the stream: autoaim_holdfire)
+        { 3, 15, 250, 0, 13 },    // 7  bazooka
+        { 3, 15, 250, 0, 13 },    // 8
+        { 3, 15, 250, 0, 13 },    // 9
+        { 11, 20, 250, 0, 15 },   // 10 rocket launcher
+    };
+    if (weaponId < 2 || weaponId > 10) return;
+    const short* r = kFireVib[weaponId - 2];
+    Vib_Small(r[0], 2);
+    Vib_Large(r[0], 0xfa, 2);
+    Vib_LargeRamp(r[4], r[2], r[3], r[0] + 2);
+}
+
 static void player_behavior_13_gun_hold_input(void)
 {
     unsigned char old = g_playerEntity.weaponAimFlags;
@@ -4615,6 +4725,7 @@ static void player_behavior_13_gun_hold_input(void)
             g_playerEntity.action_behavior = 0x14;
             g_playerEntity.action_state =
                 (g_playerEntity.equippedWeaponId == 6 || g_playerEntity.equippedWeaponId >= 0x6f) ? 3 : 0;
+            player_fire_vib(g_playerEntity.equippedWeaponId);
             return;
         }
         if ((g_PlayerDpadPressed & 0x40) != 0) {
@@ -4897,6 +5008,8 @@ static void player_behavior_14_autoaim_holdfire(void)
         if (frame % 0xf == 0) {
             Play3DSnd(1, 3, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t);
             Play3DSnd(1, 4, 0, (int)&g_playerEntity.scaMatrixData.localMatrix.t);
+            // Port-added, Dual Shock Ver. 0x800422cc: the stream pulses.
+            Vib_LargeRamp(0xc, 0xc8, 0x32, 0);
         }
         if ((frame & 3) == 0) {
             g_playerPosScratch.x = 0x21c;
@@ -4922,6 +5035,14 @@ static void player_behavior_14_autoaim_holdfire(void)
                                    &g_playerEntity.jointsStructs[0xe].world,
                                    &g_playerPosScratch, 0);
             apply_weapon_damage(g_weaponFireData[idx].weaponId);
+            // Port-added, no Dual Shock equivalent (the Ingram 0x6F and Minimi
+            // 0x70 are PC-only): every burst round (g_weaponFireIntervals[0] =
+            // 2 frames) kicks the large motor for 3 frames, so the pulses
+            // overlap into one steady rattle while the trigger is held; the
+            // Minimi (Chris) hits harder than the Ingram (Jill). The small
+            // motor ticks on each round.
+            Vib_Large(3, g_playerEntity.equippedWeaponId == ITEM_MINIMI ? 0xe6 : 0xa0, 0);
+            Vib_Small(1, 0);
             Play3DSnd(1, g_weaponFireData[idx].sfx1, 0,
                       (int)&g_playerEntity.scaMatrixData.localMatrix.t);
             Play3DSnd(1, g_weaponFireData[idx].sfx2, 0,
@@ -5699,10 +5820,13 @@ static void player_behavior_14_knife_swing(void)
     int e = ((g_playerEntity.id & 1) * 3 + (int)g_playerEntity.attackAnim) * 2 - 12;
     if ((unsigned char)(g_playerEntity.animation_frame_id - kFireWindow[e]) < kFireWindow[e + 1]
         && (g_playerEntity.weaponAimFlags & 2) == 0) {
-        if (apply_weapon_damage(1) != 0
-            && (g_playerEntity.attackAnim != 6 || g_EnemiesList[0].id == 8
-                || g_EnemiesList[0].id == 0xd || g_EnemiesList[1].id == 0x13)) {
-            g_playerEntity.weaponAimFlags |= 2;
+        if (apply_weapon_damage(1) != 0) {
+            // Port-added, Dual Shock Ver. 0x80043708: the blade connects.
+            Vib_Large(5, 0x96, 0);
+            if (g_playerEntity.attackAnim != 6 || g_EnemiesList[0].id == 8
+                || g_EnemiesList[0].id == 0xd || g_EnemiesList[1].id == 0x13) {
+                g_playerEntity.weaponAimFlags |= 2;
+            }
         }
     }
 

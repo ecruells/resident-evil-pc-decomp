@@ -2,8 +2,8 @@
 //
 // Header-only and free of any game or platform dependency, because two
 // programs must agree on it: the game (system/HdTextures.cpp), which hashes
-// each image it uploads, and the asset migrator's HD pack importer
-// (tools/asset_migrator/src/core/HdPack.cpp), which has to produce the same
+// each image it uploads, and the Decomp Launcher's HD pack importer
+// (the launcher's src/core/HdPack.cpp), which has to produce the same
 // name from the game's files without running the game.
 #pragma once
 

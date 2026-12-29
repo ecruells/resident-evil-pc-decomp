@@ -4,7 +4,9 @@
 
 #include "MarniInput.h"
 #include "MarniXInput.h"
+#include "PadAnalog.h"
 #include "../platform/platform.h"
+#include "../system/Controllers.h"
 #include <cstdio>
 #include <cstring>
 
@@ -15,8 +17,8 @@
 // reader in the game uses (ReadPadBoth tests +0x200 / +0x3D4, and
 // read_sidewinder_pad reads +0x200). The port's MasterInputState declares the
 // array AT 0x200, so port joysticks[0] IS that entry. The indexing is
-// therefore 0-based here: device i -> joysticks[i], and joystickCount holds
-// the device count rather than the original's count+1. Keeping the original's
+// therefore 0-based here: joysticks[0] is the first device that answers, and
+// joystickCount holds the device count rather than the original's count+1. Keeping the original's
 // off-by-one on top of the re-based array wrote device 0 into joysticks[1],
 // where nothing ever read it.
 //
@@ -27,6 +29,16 @@
 // True while an XInput pad owns joysticks[0]; the WinMM sweep skips that slot
 // so a pad that enumerates on both APIs is not polled twice.
 static bool s_xinputOwnsSlot0 = false;
+
+// Port addition: only the devices that answered get an entry, so the first pad
+// is in slot 0 whatever its WinMM number. What each entry reads, and how that
+// pad numbers its buttons (padcfg::hidOrder):
+struct WinMMPad { UINT device; unsigned vid, pid; int type; const padcfg::HidOrder* order; };
+static WinMMPad s_winmm[MAX_JOYSTICKS];
+static bool  s_rescan = false;       // a device came or went (WM_DEVICECHANGE)
+static DWORD s_rescanAt = 0;
+static void EnumerateWinMM(MasterInputState* pState);
+static void NameSlot0Pad(const MasterInputState* pState);
 
 // ============================================================================
 // UpdateKeyboardInputState (0x004202f0)
@@ -125,6 +137,7 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
             // Pad unplugged mid-session: release the slot back to WinMM and
             // clear the stale press state so nothing stays latched down.
             s_xinputOwnsSlot0 = false;
+            EnumerateWinMM(pState);
             pXi->enabled   = 0;
             pXi->prevPress = 0;
             pXi->currPress = 0;
@@ -139,7 +152,15 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
         pXi->newPress  = 0;
     }
 
-    // 0x004205b8-0x004206f4: Process each WinMM joystick (device i -> entry i)
+    // Port addition: pads plugged in or out since the start. A moment later, when
+    // the burst of messages is over and the driver has the device up.
+    if (s_rescan && (int)(GetTickCount() - s_rescanAt) >= 0) {
+        s_rescan = false;
+        joyConfigChanged(0);
+        if (!s_xinputOwnsSlot0) EnumerateWinMM(pState);
+    }
+
+    // 0x004205b8-0x004206f4: Process each WinMM joystick
     int maxJoy = (int)pState->joystickCount;
     if (maxJoy > MAX_JOYSTICKS) maxJoy = MAX_JOYSTICKS;
 
@@ -164,7 +185,7 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
         pJoy->info.dwFlags = JOY_RETURNALL;
 
         // 0x00420617: Poll the joystick
-        MMRESULT result = joyGetPosEx(i, &pJoy->info);
+        MMRESULT result = joyGetPosEx(s_winmm[i].device, &pJoy->info);
 
         // 0x0042061f-0x00420637: Error handling
         const char* pErrorMsg = NULL;
@@ -179,12 +200,23 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
         if (pErrorMsg != NULL) {
             // 0x00420633: Print error and skip this joystick
             printf("%s [%s]\n", pErrorMsg, "MarniSystem DirectInput Class");
+            // Port addition: the original left the last buttons held down and
+            // went on polling. The entry is off until the next device change.
+            pJoy->enabled = pJoy->prevPress = pJoy->currPress = pJoy->newPress = 0;
             continue;
         }
 
         // 0x0042063c-0x00420685: Build directional flags from axes
         DWORD dirFlags = 0;
+        const padcfg::HidOrder& order = *s_winmm[i].order;
+        if (order.invertY) pJoy->info.dwYpos = 0xFFFF - pJoy->info.dwYpos;
 
+        // Port-added: [Input] AnalogStick (PadAnalog.h). CLASSIC is the
+        // original's gate below; WinMM's 0..0xFFFF is the PS1 byte times 0x101.
+        if (g_iPadAnalogMode == PAD_ANALOG_DUALSHOCK) {
+            dirFlags |= PadAnalog_DualShockBits((int)(pJoy->info.dwXpos >> 8),
+                                                (int)(pJoy->info.dwYpos >> 8));
+        } else if (g_iPadAnalogMode != PAD_ANALOG_OFF) {
         // X axis: joystick right (>0xC000) or left (<0x3000)
         if (pJoy->info.dwXpos > 0xC000) dirFlags |= 8;   // RIGHT bit
         if (pJoy->info.dwXpos < 0x3000) dirFlags |= 4;   // LEFT bit
@@ -192,6 +224,7 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
         // Y axis: joystick down (>0xC000) or up (<0x3000)
         if (pJoy->info.dwYpos > 0xC000) dirFlags |= 2;   // DOWN bit
         if (pJoy->info.dwYpos < 0x3000) dirFlags |= 1;   // UP bit
+        }
 
         // 0x00420659-0x004206d5: POV hat to directional mapping
         // The POV hat is divided into 8 cardinal/diagonal zones:
@@ -217,8 +250,9 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
             else if (povValue < 0x8C3C) dirFlags |= 0x50;  // UP + LEFT
         }
 
-        // 0x004206d7: Combine with button state (shifted left 8 bits)
-        dirFlags |= (pJoy->info.dwButtons << 8);
+        // 0x004206d7: Combine with button state (shifted left 8 bits). Port:
+        // in one order for every pad, the XInput backend's.
+        dirFlags |= padcfg::hidButtons(order, pJoy->info.dwButtons);
 
         // 0x004206da-0x004206e4: Compute press transitions
         // prevPress = last frame's currPress
@@ -254,21 +288,6 @@ void CMarniDirectInput::InitJoysticks(MasterInputState* pState)
     s_xinputOwnsSlot0 = false;
     MarniXInput::Init();
 
-    // 0x0042077c: Get number of joystick devices.
-    // joyGetNumDevs reports how many devices the driver SUPPORTS (16 on every
-    // modern Windows), not how many are plugged in - the per-device
-    // joyGetPosEx validation below is what actually prunes the list.
-    UINT numDevs = joyGetNumDevs();
-    if (numDevs > MAX_JOYSTICKS) numDevs = MAX_JOYSTICKS;
-    pState->joystickCount = numDevs;
-
-    // 0x00420788-0x0042079d: If > 32 joysticks, print warning and return
-    if ((int)(numDevs + 1) > 0x1F) {
-        printf("DirectInput::WM_Create: too many joysticks (%d) [%s]\n",
-               pState->joystickCount, "MarniSystem DirectInput Class");
-        return;
-    }
-
     // 0x004207a5-0x004207b5: Zero the frame/press state and every joystick
     // entry. The original does this as one 0x3B00-byte sweep from +0x28
     // (keyboardPrev) to +0x3B28 (joystickCount); the port's array sits at a
@@ -279,11 +298,51 @@ void CMarniDirectInput::InitJoysticks(MasterInputState* pState)
     pState->keyboardNewPress = 0;
     pState->keyboardRepeat   = 0;
     pState->frameFlag        = 0;
+    EnumerateWinMM(pState);
+}
+
+// Port addition: called for WM_DEVICECHANGE.
+void MarniPadDevicesChanged(void)
+{
+    s_rescan = true;
+    s_rescanAt = GetTickCount() + 1000;
+}
+
+// The pad in slot 0 decides the layout, unless XInput has the slot (it names its
+// own when it finds it).
+static void NameSlot0Pad(const MasterInputState* pState)
+{
+    if (pState->joystickCount == 0 || MarniXInput::IsConnected()) return;
+    WinMMPad& pad = s_winmm[0];
+    Controllers_SetDevice(pad.vid, pad.pid, pad.type);
+    // controller.ini may know better what it is.
+    pad.order = &padcfg::hidOrder(pad.vid, pad.pid, Controllers_Type());
+}
+
+// The device half of InitJoysticks, on its own so a pad can arrive later.
+static void EnumerateWinMM(MasterInputState* pState)
+{
+    // 0x0042077c: Get number of joystick devices.
+    // joyGetNumDevs reports how many devices the driver SUPPORTS (16 on every
+    // modern Windows), not how many are plugged in - the per-device
+    // joyGetPosEx validation below is what actually prunes the list.
+    UINT numDevs = joyGetNumDevs();
+    if (numDevs > MAX_JOYSTICKS) numDevs = MAX_JOYSTICKS;
+    pState->joystickCount = 0;
+
+    // 0x00420788-0x0042079d: If > 32 joysticks, print warning and return
+    if ((int)(numDevs + 1) > 0x1F) {
+        printf("DirectInput::WM_Create: too many joysticks (%d) [%s]\n",
+               numDevs, "MarniSystem DirectInput Class");
+        return;
+    }
+
     memset(pState->joysticks, 0, sizeof(pState->joysticks));
 
-    // 0x004207c0-0x0042087f: Validate each joystick device (device i -> entry i)
-    for (int i = 0; i < (int)pState->joystickCount; i++) {
-        JoystickEntry* pJoy = &pState->joysticks[i];
+    // 0x004207c0-0x0042087f: Validate each joystick device
+    UINT found = 0;
+    for (int i = 0; i < (int)numDevs; i++) {
+        JoystickEntry* pJoy = &pState->joysticks[found];
 
         // 0x004207cb: Tentatively mark as enabled
         pJoy->enabled = 1;
@@ -315,10 +374,21 @@ void CMarniDirectInput::InitJoysticks(MasterInputState* pState)
         }
 
         // 0x0042081a-0x0042085a: Print joystick identification info
+        // Port addition: which pad it is, and so its button order.
+        WinMMPad* pad = &s_winmm[found++];
+        pad->device = (UINT)i;
+        pad->vid = joyCaps.wMid;
+        pad->pid = joyCaps.wPid;
+        pad->type = padcfg::identify(pad->vid, pad->pid);
+        if (pad->type < 0) pad->type = padcfg::GENERIC;
+        pad->order = &padcfg::hidOrder(pad->vid, pad->pid, pad->type);
+
         char joyInfo[256];
         sprintf(joyInfo,
                 "Joy[%d] manID:%04X prodID:%04X caps:%08X",
                 i, joyCaps.wMid, joyCaps.wPid, joyCaps.wCaps);
         printf("%s [%s]\n", joyInfo, "MarniSystem DirectInput Class");
     }
+    pState->joystickCount = found;
+    NameSlot0Pad(pState);
 }

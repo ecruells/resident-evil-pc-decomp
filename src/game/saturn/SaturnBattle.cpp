@@ -12,6 +12,10 @@
 #include "../PrintText.h"
 #include "../entities/EntityCommon.h"
 #include "../../system/AssetPath.h"
+#include "../../system/Locale.h"
+#include "../LocaleText.h"
+#include "../../system/HdTextures.h"
+#include "../../system/WebpImage.h"
 #include "../../DebugPrint.h"
 #include "../FileLoader.h"
 #include "../SFXIds.h"
@@ -22,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 unsigned char g_saturnBattleActive = 0;
 
@@ -262,8 +267,8 @@ unsigned char* saturn_battle_bgm_states(void)
 // Group 0x40 is BATTLE.CDP's two songs - song k is BGM channel k, as in every
 // pack (BGM34B's song 2 is the PC's Bgm_24: 43.5 s, the loop from 33.2 s). Song
 // 0 loops (its 0x82 loop point); song 1 has none, and the Saturn plays it once
-// at the end of the run. The asset migrator writes them as SATURN/Sound/
-// Bgm_58 (battle game bgm) and Bgm_59 (battle game finished) (tools/asset_migrator core/SaturnMusic.h).
+// at the end of the run. The Decomp Launcher writes them as SATURN/Sound/
+// Bgm_58 (battle game bgm) and Bgm_59 (battle game finished) (launcher, core/SaturnMusic.h).
 const char* saturn_battle_bgm_name(unsigned char group, int ch, signed char* loop)
 {
     if (!g_bSaturnMode || ch < 0 || ch >= 3) return NULL;
@@ -463,6 +468,33 @@ static int s_battleLeft[BR_COUNT];
 // Printed by PrintText8x14, which takes the game font's own codes: its '!' is
 // cell 62 (ASCII '>'), not 33, in both fontus.tim and the JPN FONT.TIM.
 static constexpr char s_stageClearedHudText[] = "STAGE CLEAR>";
+
+// Port-only: the Battle Game's words from the locale's globals/battle.json
+// (LocaleText.h). The Saturn font draws upper-case ASCII, so the text is
+// folded to it. The Japanese results screen draws its prompts from art and
+// keeps them.
+static const char* battle_text(const char* key, const char* builtin)
+{
+    return LocaleText_UiAscii("battle", key, builtin, 1);
+}
+
+// The release's words for [Debug] ExportLocale, under the keys battle_text
+// is called with.
+void SaturnBattle_ExportText(LocaleUiSink& sink)
+{
+    sink.Text("score", "SCORE");
+    sink.Text("ranking", "RANKING");
+    sink.Text("name_chris", "CHRIS");
+    sink.Text("name_jill", "JILL");
+    sink.Text("life", "LIFE");
+    sink.Text("clear_time", "CLEAR TIME");
+    sink.Text("rank", "RANK");
+    sink.Text("save_question", "DO YOU WANT TO SAVE");
+    sink.Text("continue_question", "DO YOU WANT TO CONTINUE");
+    sink.Text("yes", "YES");
+    sink.Text("no", "NO");
+    sink.Print14("stage_clear", s_stageClearedHudText);
+}
 
 // The cleared pause: the Saturn's state 1 runs while `timer > 0x77`, i.e. 0x78 =
 // 120 frames.
@@ -1147,7 +1179,7 @@ static int battle_ranking_place(int character, int score)
 
 // --- the Saturn's own art -----------------------------------------------------
 // RANKING.PRG's asset load (0x0602B1E4) puts /BATTLE.BIN at 0x00200000 and
-// uploads it to the VDPs; the asset migrator copies the file, and /WAPON3.BIN,
+// uploads it to the VDPs; the Decomp Launcher copies the file, and /WAPON3.BIN,
 // into the SATURN overlay's Data folder unchanged. What the screens use:
 //
 //   BATTLE.BIN +0x0000  X68 SSCONV section: +0x20 font A cells (0x30-0x1430,
@@ -1171,8 +1203,15 @@ static int battle_ranking_place(int character, int score)
 // text run is one of the palette block's rows; every row is the white ramp
 // scaled into one hue, so the port draws the white ramp and tints it.
 //
-// The Japanese release ("Bio Hazard", the SATURN_JPN overlay, read with the JPN
-// tree) loads no WAPON3.BIN / SAVE2.BIN. Its RANKING.PRG (loader 0x0602B1CC)
+// The launcher stores the finished pages instead of those files (WebP, built by
+// its core/SaturnBattleArt.cpp the way the code below does):
+//   Data/BATTLE.webp    256x144, the fonts page with the Japanese prompts
+//   Data/WAPON3.webp    256x64, the item labels
+//   Data/BATTLEBG.webp  320x240, the backdrop
+// The first two are language: a locale's data/battle.webp and data/wapon3.webp
+// replace them. The .BIN files of an older import are still read.
+//
+// The Japanese release ("Bio Hazard") loads no WAPON3.BIN / SAVE2.BIN. Its RANKING.PRG (loader 0x0602B1CC)
 // uploads what BATTLE.BIN itself carries, which the USA module overwrote:
 //   BATTLE.BIN +0x35000 X68 SSCONV, WAPON3.BIN's very layout: the seven item
 //                       labels in Japanese (ベレッタの弾 ... グレネード火炎弾)
@@ -1283,12 +1322,98 @@ static int sat_luma(unsigned short c)
     return (c & 31) + ((c >> 5) & 31) + ((c >> 10) & 31);
 }
 
+// A picture of the SATURN overlay's Data folder, decoded.
+static bool sat_load_webp(const char* rel, int w, int h, std::vector<unsigned char>* rgba)
+{
+    char path[300];
+    char norm[300];
+    if (AssetSiblingPath("SATURN", rel, path, sizeof(path)) == NULL) return false;
+    size_t size = 0;
+    void* file = plat_file_read_all(plat_normalize_path(path, norm, sizeof(norm)), &size);
+    if (file == NULL) return false;
+    int gotW = 0, gotH = 0;
+    const bool ok = WebpDecodeRGBA((const unsigned char*)file, size, rgba, &gotW, &gotH) &&
+                    gotW == w && gotH == h;
+    free(file);
+    return ok;
+}
+
+static unsigned short sat_pack555(const unsigned char* p)
+{
+    return (unsigned short)(((p[0] * 31 + 127) / 255) | (((p[1] * 31 + 127) / 255) << 5) |
+                            (((p[2] * 31 + 127) / 255) << 10));
+}
+
+// One of the two text pages back into the 4 bpp TIM the page loader takes. The
+// pictures come from 16-colour cells, so every page has at most 15 colours and
+// the hole. False when it has more (an edited file).
+static bool sat_page_to_tim(const std::vector<unsigned char>& rgba, int w, int h,
+                            unsigned char* tim)
+{
+    unsigned short clut[16] = { 0 };
+    int used = 1;
+    std::vector<unsigned char> index((size_t)w * h, 0);
+    for (int i = 0; i < w * h; i++) {
+        const unsigned char* p = &rgba[(size_t)i * 4];
+        if (p[3] < 128) continue;
+        const unsigned short c = sat_pack555(p);
+        int k = 1;
+        while (k < used && clut[k] != c) k++;
+        if (k == used) {
+            if (used == 16) return false;
+            clut[used++] = c;
+        }
+        index[(size_t)i] = (unsigned char)k;
+    }
+    sat_tim_begin(tim, w, h, clut);
+    unsigned char* pix = tim + 20 + 32 + 12;
+    for (int i = 0; i < w * h; i += 2) pix[i / 2] = (unsigned char)(index[i] | (index[i + 1] << 4));
+    return true;
+}
+
+// The pages as the launcher stores them. False when they are not there.
+static bool battle_results_load_webp(void)
+{
+    std::vector<unsigned char> fonts, labels, back;
+    if (!sat_load_webp("Data/BATTLE.webp", 256, 144, &fonts) ||
+        !sat_load_webp("Data/WAPON3.webp", 256, 64, &labels) ||
+        !sat_load_webp("Data/BATTLEBG.webp", 320, 240, &back)) {
+        return false;
+    }
+    // The prompts are drawn from art only when a Japanese disc supplied it.
+    char path[300];
+    s_resultsJpn = Locale_IsJapanese() &&
+                   Locale_FilePath("data/battle.webp", path, sizeof(path)) != NULL;
+
+    unsigned char* tim = (unsigned char*)malloc(0x10000);
+    if (tim == NULL) return false;
+    bool ok = sat_page_to_tim(fonts, 256, 144, tim);
+    if (ok) {
+        HdSourceScope hd("SATURN/data/battle", 0, 0);
+        LoadTexturePage(tim, SAT_PAGE_FONTS_ID, 0, SAT_PAGE_FONTS_SLOT, 0, 0, 0, 0);
+        ok = sat_page_to_tim(labels, 256, 64, tim);
+    }
+    if (ok) {
+        HdSourceScope hd("SATURN/data/wapon3", 0, 0);
+        LoadTexturePage(tim, SAT_PAGE_LABELS_ID, 0, SAT_PAGE_LABELS_SLOT, 0, 0, 0, 0);
+    }
+    free(tim);
+    if (!ok) return false;
+    std::vector<unsigned short> bg((size_t)320 * 240);
+    for (size_t i = 0; i < bg.size(); i++) bg[i] = sat_pack555(&back[i * 4]);
+    display_image(0, &bg[0], 320, 240);
+    return true;
+}
+
 static int battle_results_load_art(void)
 {
     s_resultsArt = 0;
-    // The JPN tree is what selects the SATURN_JPN overlay (AssetPath.cpp), so
-    // it is also what says which release's art that overlay holds.
-    s_resultsJpn = (GetAssetVersion() != 0);
+    if (battle_results_load_webp()) {
+        s_resultsArt = 1;
+        return 1;
+    }
+    // The disc's own files: which release's they are follows the language.
+    s_resultsJpn = (Locale_IsJapanese());
     unsigned char* bat = (unsigned char*)malloc(SAT_BATTLE_BIN_SIZE + 0x40);
     unsigned char* wap = s_resultsJpn ? NULL : (unsigned char*)malloc(SAT_WAPON3_BIN_SIZE + 0x40);
     unsigned char* tim = (unsigned char*)malloc(0x10000);
@@ -1355,7 +1480,21 @@ static int battle_results_load_art(void)
                 }
             }
         }
-        LoadTexturePage(tim, SAT_PAGE_FONTS_ID, 0, SAT_PAGE_FONTS_SLOT, 0, 0, 0, 0);
+        // Port-only: both pages are named after their file, so the locale's
+        // data/battle.webp (this page) and data/wapon3.webp (the labels, from
+        // whichever file holds them) replace them, as the HD layer would
+        // (system/HdTextures.h; docs/LOCALIZATION.md).
+        char battleKey[160];
+        char labelsKey[160];
+        HdTextures_KeyForPath(GAME_DATA_ROOT "data\\battle.bin", battleKey, sizeof(battleKey));
+        snprintf(labelsKey, sizeof(labelsKey), "%s", battleKey);
+        if (char* name = strrchr(labelsKey, '/')) {
+            snprintf(name + 1, sizeof(labelsKey) - (size_t)(name + 1 - labelsKey), "wapon3");
+        }
+        {
+            HdSourceScope hd(battleKey, 0, 0);   // this one upload, whatever its size
+            LoadTexturePage(tim, SAT_PAGE_FONTS_ID, 0, SAT_PAGE_FONTS_SLOT, 0, 0, 0, 0);
+        }
 
         // Page B: label L at ((L % 2) * 112, (L / 2) * 16), its own palette.
         for (int i = 0; i < 16; i++) clut[i] = sat_to_ps1(read_be16(labels + SAT_LABELS_PAL_OFF + 2 * i));
@@ -1370,7 +1509,10 @@ static int battle_results_load_art(void)
                 sat_blit_cell(pix, 256, g + 32, x, y + 8);
             }
         }
-        LoadTexturePage(tim, SAT_PAGE_LABELS_ID, 0, SAT_PAGE_LABELS_SLOT, 0, 0, 0, 0);
+        {
+            HdSourceScope hd(battleKey[0] != '\0' ? labelsKey : "", 0, 0);
+            LoadTexturePage(tim, SAT_PAGE_LABELS_ID, 0, SAT_PAGE_LABELS_SLOT, 0, 0, 0, 0);
+        }
 
         // The backdrop: the BMP's rows are bottom-up; its palette is BGRA.
         const unsigned char* bmp = bat + SAT_BMP_OFF;
@@ -1522,8 +1664,8 @@ static void battle_results_load_logo(void)
         sat_logo_walk(prg, SAT_LOGO_ROOT_JPN, 0) && s_logoPolyCount > 0) {
         s_logoReady = 1;
     } else {
-        dbg_printf("[battle] no Bio Hazard RANKING.PRG logo - re-run the asset migrator's "
-                   "Saturn tab on the Japanese disc\n");
+        dbg_printf("[battle] no Bio Hazard RANKING.PRG logo - add the Japanese Saturn "
+                   "disc with the launcher\n");
     }
     free(prg);
 }
@@ -1746,8 +1888,9 @@ static void battle_solid(int x, int y, int w, int h,
 // The score screen (RANKING 0x0602C5C0).
 static void battle_draw_score(const BattleResult& r, int jill)
 {
-    sat_text_a("SCORE", 15, 2, SAT_PAL_WHITE);
-    sat_text_b(jill ? "JILL" : "CHRIS", 18, 5, sat_flicker());
+    sat_text_a(battle_text("score", "SCORE"), 15, 2, SAT_PAL_WHITE);
+    sat_text_b(jill ? battle_text("name_jill", "JILL") : battle_text("name_chris", "CHRIS"), 18, 5,
+               sat_flicker());
 
     // The label table (0x0602C5D4): (2, 8/10/12/14), (21, 8/10/12); the
     // grenade rows are palette 9, the dim row, for Chris; each count sits at
@@ -1766,7 +1909,7 @@ static void battle_draw_score(const BattleResult& r, int jill)
         sat_count(values[L], kLabelXY[L][0] + 15, kLabelXY[L][1], SAT_PAL_WHITE);
     }
 
-    sat_text_b("LIFE", 7, 17, SAT_PAL_CYAN);
+    sat_text_b(battle_text("life", "LIFE"), 7, 17, SAT_PAL_CYAN);
     // The bar (RANKING 0x0602C204): two scaled VDP1 sprites, both anchored by
     // their lower-right corner (CTRL 0x0F01) at constant coordinates - it does
     // not move. The art is BATTLE.BIN +0x34000 (palette: yellow, red, black):
@@ -1791,10 +1934,10 @@ static void battle_draw_score(const BattleResult& r, int jill)
     battle_solid(130, 143, 126, 1, 0, 0, 0, 151);
     if (red > 0) battle_solid(256 - red, 136, red, 7, 248, 0, 0, 150);
 
-    sat_text_b("CLEAR TIME", 7, 20, SAT_PAL_CYAN);
+    sat_text_b(battle_text("clear_time", "CLEAR TIME"), 7, 20, SAT_PAL_CYAN);
     sat_time((unsigned int)r.frames, 28, 20, SAT_PAL_WHITE);
 
-    sat_text_b("RANK", 7, 24, SAT_PAL_CYAN);
+    sat_text_b(battle_text("rank", "RANK"), 7, 24, SAT_PAL_CYAN);
     sat_glyph_a(sat_glyph_index(battle_rank_letter(r.score), 1), 19, 24, sat_flicker());
     sat_score(r.score, 27, 24, SAT_PAL_WHITE);
 }
@@ -1806,8 +1949,9 @@ static void battle_draw_ranking(int character, int place, int cursor)
     static const char* const kOrd[10] = {
         " 1ST", " 2ND", " 3RD", " 4TH", " 5TH", " 6TH", " 7TH", " 8TH", " 9TH", "10TH"
     };
-    sat_text_a("RANKING", 13, 1, SAT_PAL_WHITE);
-    sat_text_b(character ? "JILL" : "CHRIS", 18, 3, sat_flicker());
+    sat_text_a(battle_text("ranking", "RANKING"), 13, 1, SAT_PAL_WHITE);
+    sat_text_b(character ? battle_text("name_jill", "JILL") : battle_text("name_chris", "CHRIS"),
+               18, 3, sat_flicker());
     for (int i = 0; i < 10; i++) {
         const BattleRecord& rec = s_ranking[character][i];
         const int cy = 6 + 2 * i;
@@ -1859,7 +2003,7 @@ static void battle_results_begin(void)
     if (!battle_results_load_art()) {
         // Without the migrated BATTLE.BIN / WAPON3.BIN there is nothing to draw
         // the Saturn's screens with; the run still records its result.
-        dbg_printf("[battle] results art missing - re-run the asset migrator's Saturn tab\n");
+        dbg_printf("[battle] results art missing - import the Saturn disc with the launcher\n");
     }
     // State 0 of 0x0602D398: the logo starts square to the camera.
     battle_results_load_logo();
@@ -1913,8 +2057,8 @@ static int battle_yes_no(int character, int place, const char* question, int whi
                 sat_draw(0, 46, SAT_PROMPT_V + 48, 29, 16, 170, 221, kSatPalTint[noPal]);
             } else {
                 sat_text_b(question, qx, 26, SAT_PAL_WHITE);
-                sat_text_b("YES", 15, 28, yesPal);
-                sat_text_b("NO", 22, 28, noPal);
+                sat_text_b(battle_text("yes", "YES"), 15, 28, yesPal);
+                sat_text_b(battle_text("no", "NO"), 22, 28, noPal);
             }
         }
         const unsigned int pad = battle_results_frame();
@@ -1935,8 +2079,11 @@ static int battle_results_epilogue(int character, int place)
             if (battle_results_frame() & (BATTLE_PAD_CONFIRM | BATTLE_PAD_CANCEL)) break;
         }
     }
-    if (battle_yes_no(character, place, "DO YOU WANT TO SAVE", 0)) battle_ranking_save();
-    return battle_yes_no(character, place, "DO YOU WANT TO CONTINUE", 1);
+    if (battle_yes_no(character, place, battle_text("save_question", "DO YOU WANT TO SAVE"), 0)) {
+        battle_ranking_save();
+    }
+    return battle_yes_no(character, place,
+                         battle_text("continue_question", "DO YOU WANT TO CONTINUE"), 1);
 }
 
 // Dying in a run. Read from GAME5.PRG and RANKING.PRG:
@@ -2083,7 +2230,7 @@ void saturn_ranking_state(void)
     sounds_reset();
 
     g_loadDataDestPointer = g_DataBuffer;
-    LoadSoundBank(GetAssetVersion() != 0 ? BANK_BIO : BANK_TITLE, g_DataBuffer);
+    LoadSoundBank(Locale_IsJapanese() ? BANK_BIO : BANK_TITLE, g_DataBuffer);
 
     g_fading_state = (short)-1;
     g_SpecialRoomLightState = 0xFFFF;
@@ -2241,7 +2388,7 @@ void saturn_battle_draw_hud(void)
     // eight-character countdown (GameLoop.cpp), and offsetting it by the USA
     // field's 1.5 glyphs left the JPN clock 13 pixels left of centre.
     const char kPrime = 94, kDoublePrime = 61;
-    const int clockGlyphW = (GetAssetVersion() != 0) ? 14 : 8;
+    const int clockGlyphW = (Locale_IsJapanese()) ? 14 : 8;
     const int clockMidX = 0x84 + 5 * 8 / 2;
     const int centis = ((frames % 60) * 100 + 30) / 60;       // 0..98, rounded
     sprintf(PRINT_TEXT_BUFFER, "%02d%c%02d%c%02d", frames / 3600, kPrime,
@@ -2249,10 +2396,22 @@ void saturn_battle_draw_hud(void)
     PrintText8x14((short)(clockMidX - 8 * clockGlyphW / 2), 0x20, 1, 0);
 
     if (s_battle.state == 1) {
-        const int glyphWidth = (GetAssetVersion() != 0) ? 14 : 8;
-        const int textWidth = ((int)sizeof(s_stageClearedHudText) - 1) * glyphWidth;
-        strcpy(PRINT_TEXT_BUFFER, s_stageClearedHudText);
-        PrintText8x14((short)((320 - textWidth) / 2), 112, 0, 0);
+        const int glyphWidth = (Locale_IsJapanese()) ? 14 : 8;
+        // Port-only: the locale's globals/battle.json "stage_clear", centred
+        // on its own width.
+        if (const unsigned char* t = LocaleText_UiGlyphs("battle", "stage_clear")) {
+            int cells = 0;
+            for (const unsigned char* p = t; *p != 0x01; p++) {
+                if (*p == 0xFB) continue;
+                if (*p >= 0xF8 && *p <= 0xFA && p[1] != 0x01) p++;
+                cells++;
+            }
+            PrintText8x14Glyphs((short)((320 - cells * glyphWidth) / 2), 112, 0, 0, t);
+        } else {
+            const int textWidth = ((int)sizeof(s_stageClearedHudText) - 1) * glyphWidth;
+            strcpy(PRINT_TEXT_BUFFER, s_stageClearedHudText);
+            PrintText8x14((short)((320 - textWidth) / 2), 112, 0, 0);
+        }
     }
 }
 

@@ -78,10 +78,36 @@ extern "C" {
 // and JPN/ trees, which config.ini [Assets] Path sets (relative paths are
 // resolved by the caller against the executable's directory). With no base
 // configured the compile-time roots above stay in force.
+//
+// Port-added: the unified base tree. A "<base>/BIO/" folder (the Decomp
+// Launcher's output, any release's data under one name) takes priority over
+// both legacy trees; [Assets] Version only picks USA/ or JPN/ when there is no
+// BIO/ - a retail install, or a PC tree copied in by hand. Which LANGUAGE runs
+// is no longer the tree's business: see system/Locale.h.
+enum { ASSET_TREE_USA = 0, ASSET_TREE_JPN = 1, ASSET_TREE_BIO = 2 };
+
 void         SetAssetBase(const char* base);
 const char*  GetAssetBase(void);
 void         SetAssetVersion(const char* version);
+// What [Assets] Version asked for (1 = JPN), whichever tree is in use.
+int          GetAssetVersionSetting(void);
 const char*  GetAssetRoot(void);
+// The tree being read (ASSET_TREE_*) and its folder name ("BIO"/"USA"/"JPN"),
+// which is also the tree part of every HD texture key.
+int          GetAssetTree(void);
+const char*  GetAssetTreeName(void);
+// 1 when "<base>/<tree>/Data" exists.
+int          AssetTreeIsPresent(int tree);
+// Port-only: called by both platforms' main right after config.ini is read.
+// Without game data the loaders fail one by one and the first unchecked one
+// crashes minutes later (the player's model, at NEW GAME), so stop here with a
+// message naming the folder instead. Does not return when the tree is missing.
+void         AssetPath_RequireTree(void);
+// 1 when an asset key (AssetSourceKey) names a base tree - "BIO/...",
+// "USA/..." or "JPN/..." - rather than a mode overlay.
+int          AssetKeyIsBaseTree(const char* key);
+// Called by Locale_Set: the SATURN overlay folder follows the language.
+void         AssetPath_LocaleChanged(void);
 
 // Save folder (with a trailing separator), from config.ini [Save] Path or
 // <asset base>/SAVE/ when that key is empty. Replaces GAME_SAVE_ROOT, which is
@@ -89,8 +115,6 @@ const char*  GetAssetRoot(void);
 // filesystem, so an existing SAVE/save/Save directory is found either way.
 void         SetSaveRoot(const char* path);
 const char*  GetSaveRoot(void);
-// 1 when the JPN (Biohazard) asset tree is active, 0 for the USA default.
-int          GetAssetVersion(void);
 
 // Content-mode overlay (config.ini [Game] Mode). The base tree selected above
 // is always complete and is never written to; a non-OG mode ships only the
@@ -110,14 +134,24 @@ int          GetAssetVersion(void);
 void         SetAssetMode(const char* mode);
 // The active overlay's folder name, "" when none (OG).
 const char*  GetAssetModeName(void);
+// Port-added: an alternative soundtrack ([Sound] Soundtrack) and the Dual Shock
+// Ver.'s re-scored movies ([Sound] DualShockMovies). While `soundtrack` names a
+// folder a "Sound/<file>" path resolves to "<tree>/Sound/alt/<soundtrack>/<file>"
+// when that file exists; while `movies` is set "Movie/<file>" resolves to
+// "<tree>/Movie/DUALSHOCK/<file>" - ahead of the mode overlay and the tree's
+// own file, so they play in every mode. A missing file resolves as before.
+// NULL or "" = the tree's own music.
+void         SetAssetAlternates(const char* soundtrack, int movies);
 // 1 when "<base>/<mode>/<relPath>" exists, whatever overlay is active. Lets a
 // mode borrow another mode's content (the Battle Game in OG/DC) only after
 // checking that mode's folder was actually imported.
 int          AssetOverlayHasFile(const char* mode, const char* relPath);
-// 1 when "<base>/<USA|JPN>/<relPath>" exists. `jpn` < 0 asks about the tree
-// that is active now, 0 about the USA tree and 1 about the JPN one - the
-// title-screen options menu uses the last two to tell whether a region can be
-// selected at all. The path is case-resolved like every other asset path.
+// 1 when "<base>/<tree>/<relPath>" exists. `jpn` < 0 asks about the tree
+// that is active now; 0 / 1 about the tree an English / Japanese session would
+// read - BIO when it is present (it serves every language), else USA / JPN.
+// The title-screen options menu uses the last two to tell whether a language
+// can be selected at all. The path is case-resolved like every other asset
+// path.
 int          AssetBaseHasFile(int jpn, const char* relPath);
 
 // Rewrites whichever known asset-root form a path was compiled with (debug
@@ -154,7 +188,7 @@ const char*  AssetSiblingPath(const char* folder, const char* relPath,
 // `path` is the asset-rooted path the game built; the result is
 // "<TREE>/<tail without extension>" with '/' separators, where TREE is the
 // folder ResolveAssetRoot would read it from right now - the active overlay
-// (DC, SATURN, SATURN_JPN ...) when it carries the file, else USA or JPN.
+// (DC, SATURN ...) when it carries the file, else USA or JPN.
 // So call it with the same overlay set as the load. Returns `out`, or NULL
 // when `path` is not asset-rooted or the name does not fit.
 const char*  AssetSourceKey(const char* path, char* out, size_t outSize);

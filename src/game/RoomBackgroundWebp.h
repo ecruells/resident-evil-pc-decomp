@@ -3,8 +3,8 @@
 // The game names a camera's background "stageS\rcSRRC.pak": an LZW stream
 // holding a 320x240 16-bit TIM. A file "rcSRRC.webp" in the same place stands
 // in for it - lossless or lossy, and at any resolution, which is how a
-// high-resolution background set is installed. The asset migrator can write a
-// whole tree's backgrounds this way (tools/asset_migrator, "Backgrounds as
+// high-resolution background set is installed. The Decomp Launcher can write a
+// whole tree's backgrounds this way (the launcher, "Backgrounds as
 // WebP").
 //
 // Which file wins is AssetPath's ResolveAssetAlternate: the mode overlay's

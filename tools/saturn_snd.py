@@ -11,8 +11,8 @@ renderer's input can be checked against the files instead of guessed.
     python tools/saturn_snd.py seq   FILE.CDP [SONG]     event listing
     python tools/saturn_snd.py scan  DIR                 parse every *.CDP
 
-The C++ renderer is tools/asset_migrator/src/core/SaturnSound.cpp
-(`re1am_selftest satsong` / `satkeys`). FILE may be a disc file extracted with
+The C++ renderer is (launcher) src/core/SaturnSound.cpp
+(`relauncher_cli satsong` / `satkeys`). FILE may be a disc file extracted with
 tools/saturn_iso.py. Note that the copy
 under assets/SATURN_ISO_CONTENT is incomplete for ~100 files (SDDRVS.PCK among them);
 extract a fresh one if a size looks wrong.

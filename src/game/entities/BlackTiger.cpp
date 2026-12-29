@@ -98,6 +98,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include <cstdlib>
 #include <cstring>
 
@@ -698,6 +699,9 @@ void bt_behaviour_bite(void)
                     g_playerEntity.isBeingAttackedFlag = (unsigned char)(g_animFrameIdSave + 1);
                     g_playerEntity.action_behavior = (unsigned char)(g_animFrameIdSave + 0x66);
                 }
+                // Port-added, Dual Shock Ver. STAGE3 0x8010f96c: the maul.
+                Vib_Small(8, 0);
+                Vib_Large(10, 250, 0);
             }
         }
         BT_SUBSTATE = BT_SUBSTATE + (unsigned char)Joint_move(

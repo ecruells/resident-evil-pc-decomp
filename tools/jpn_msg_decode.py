@@ -19,8 +19,8 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from jpn_font_table import build_map  # noqa: E402
-from jpn_font_table import LEFT, RIGHT  # noqa: E402
+from jpn_font_table import build_lab_map, build_map  # noqa: E402
+from jpn_font_table import LAB, LEFT, RIGHT  # noqa: E402
 
 EXE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    'assets', 'Biohazard.exe')
@@ -53,6 +53,10 @@ TAG_ESCAPE_OPERAND = {0x03: 'p', 0x04: 's'}
 ITEM_NAME_SEQ = bytes([0x05, 0x01, 0x06, 0x00, 0x05, 0x00])
 
 MAP = build_map()
+MAP.update(build_lab_map())
+# The two global messages of the laboratory's doors, [12] and [17], use its
+# kanji page (jpn_font_table.py LAB): 0xFA 0x10 is 厳 in them.
+LAB_STRINGS = {0x004CD880, 0x004CD961}
 REV = {}
 for _ch, _b in MAP.items():
     REV.setdefault(_b, _ch)
@@ -66,8 +70,8 @@ def va2off(va):
     return va - 0x4AA000 + 0xA7A00
 
 
-def glyph(seq, page, row, col):
-    tbl = LEFT if page == 'L' else RIGHT
+def glyph(seq, page, row, col, lab=False):
+    tbl = LEFT if page == 'L' else RIGHT[:14] + LAB if lab else RIGHT
     if row < len(tbl) and col < len(tbl[row]):
         ch = tbl[row][col]
         if ch and MAP.get(ch) == seq:
@@ -76,7 +80,7 @@ def glyph(seq, page, row, col):
     return ''.join('\\x%02X' % b for b in seq)
 
 
-def decode(data, pos, term=0x01):
+def decode(data, pos, term=0x01, lab=False):
     """Decode one message; returns (text, offset of its terminator byte)."""
     out = []
     while pos < len(data):
@@ -108,7 +112,7 @@ def decode(data, pos, term=0x01):
             seq = bytes([b, nn])
             page = 'L' if b == 0xF8 else 'R'
             row = nn // 18 + {0xF8: 13, 0xF9: 0, 0xFA: 14}[b]
-            out.append(glyph(seq, page, row, nn % 18))
+            out.append(glyph(seq, page, row, nn % 18, lab))
             pos += 2
             continue
         if b < 0x0C or b == 0xFB or b == 0xFF:
@@ -164,7 +168,7 @@ def table(data, va, count, term=0x01):
         if not 0 <= o < len(data) - 4:
             rows.append((i, p, None, 0, b''))
             continue
-        text, end = decode(data, o, term)
+        text, end = decode(data, o, term, p in LAB_STRINGS)
         # Only the 0x01-terminated tables carry a trailing auto-dismiss byte;
         # a name's 0x07 is the last byte of the string.
         dismiss = data[end + 1] if term == 0x01 else 0

@@ -95,6 +95,7 @@
 // All original addresses from Ghidra.
 // ============================================================================
 #include "EntityCommon.h"
+#include "../Vibration.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
 #include <cstdlib>
@@ -959,6 +960,9 @@ void ws_behaviour_lunge(void)
             if (g_playerEntity.health < 0) g_playerEntity.health = 1;
             g_playerEntity.isBeingAttackedFlag = (unsigned char)((int)facing + 1);
             g_playerEntity.action_behavior = (unsigned char)((int)facing + 0x66);
+            // Port-added, Dual Shock Ver. STAGE4 0x801135cc: the spider's bite.
+            Vib_Small(3, 0);
+            Vib_Large(8, 250, 0);
             return;
         }
         break;
@@ -1400,6 +1404,9 @@ void ws_update_webs(char count)
                 if (ew(ENTITY, 0x174) == 0) {
                     Snd_em(6);
                     ew(ENTITY, 0x174) = (short)-0x2d;
+                    // Port-added, Dual Shock Ver. 0x80060298: the thread sticks.
+                    Vib_Small(1, 0);
+                    Vib_Large(4, 0x5a, 0);
                 }
                 eub(ENTITY, 0x84) = 6;
             }
@@ -1472,6 +1479,8 @@ void ws_update_webs(char count)
                         g_playerEntity.health = (short)(g_playerEntity.health - 3);
                     }
                     if (g_playerEntity.health < 0) g_playerEntity.health = 1;
+                    // Port-added, Dual Shock Ver. 0x80060570: the swing hits.
+                    Vib_Small(3, 0);
                     g_playerEntity.action_behavior = 100;
                     g_playerEntity.isBeingAttackedFlag = 1;
                 }

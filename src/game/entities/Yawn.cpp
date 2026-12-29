@@ -79,6 +79,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include "../saturn/SaturnBattle.h"
 #include <cstring>
 #include <cstdlib>
@@ -885,6 +886,9 @@ void yawn_action_bite(void)
 
                 g_playerEntity.isBeingAttackedFlag = (unsigned char)(g_animFrameIdSave + 1);
                 g_playerEntity.action_behavior     = (unsigned char)(g_animFrameIdSave + 0x66);
+                // Port-added, Dual Shock Ver. STAGE2 0x80118774: the bite lands.
+                Vib_Small(5, 0);
+                Vib_Large(5, 200, 0);
 
                 const int* d = dead_move_pos();
                 g_playerPosScratch.y   = d[1];
@@ -1074,6 +1078,7 @@ void yawn_action_swallow(void)
 
     case 2:
         eub(ENTITY, 0x87) = 3;
+        Vib_Large(15, 250, 0);   // Port-added, Dual Shock Ver. STAGE2 0x80119c84
         yawn_capture_setup(&ENTITY->jointsStructs[0].world,
                            &g_playerEntity.scaMatrixData.localMatrix,
                            &g_yawnCaptureMatrix);
@@ -1094,8 +1099,20 @@ void yawn_action_swallow(void)
         eub(ENTITY, 0x87) = (unsigned char)(eub(ENTITY, 0x87) + yawn_anim_advance(0, 0x200));
 
         if (eub(ENTITY, 0xbe) > 0x42 && eub(ENTITY, 0xbe) < 0x4b) {
-            if (eub(ENTITY, 0xbe) == 0x43) Snd_em(6);
-            if (eub(ENTITY, 0xbe) == 0x4a) { Snd_em(7); Snd_em(4); }
+            if (eub(ENTITY, 0xbe) == 0x43) {
+                Snd_em(6);
+                // Port-added, Dual Shock Ver. STAGE2 0x80119dc0
+                Vib_Small(4, 0);
+                Vib_Large(4, 250, 0);
+            }
+            if (eub(ENTITY, 0xbe) == 0x4a) {
+                Snd_em(7); Snd_em(4);
+                // Port-added, Dual Shock Ver. STAGE2 0x80119e60: the swallow.
+                Vib_Large(15, 200, 0);
+                Vib_LargeRamp(45, 200, 0, 15);
+                Vib_Small(8, 0);
+                Vib_Small(6, 16);
+            }
 
             pj = g_playerEntity.jointsStructs;
             g_yawnCaptureMatrix.t[0] -= 0x78;
@@ -1268,6 +1285,12 @@ grab_hold:
         Snd_em(5);
         Play3DSnd(2, (g_playerEntity.id & 1) + 0x17, 0,
                   (int)ENTITY->scaMatrixData.localMatrix.t);
+        // Port-added, Dual Shock Ver. STAGE2 0x80119aac: the jaws close.
+        Vib_Small(6, 0);
+        Vib_Small(7, 10);
+        Vib_Small(6, 22);
+        Vib_Large(15, 250, 0);
+        Vib_LargeRamp(30, 250, 0, 15);
     }
     Add_speedXZ(0);
 
@@ -1391,6 +1414,9 @@ void yawn_action_emerge(void)
         eub(ENTITY, 0xbf) = 0;
         eub(ENTITY, 0x8c) = 7;
         eb(ENTITY, 0xbd) = (signed char)(eb(ENTITY, 0x16e) * 10 + 3);
+        // Port-added, Dual Shock Ver. STAGE2 0x8011afc4: the head rises out of the floor.
+        Vib_Large(5, 180, 18);
+        Vib_LargeRamp(30, 180, 0, 23);
         // fall through
     case 3:
         eb(ENTITY, 0x87) = (signed char)(eb(ENTITY, 0x87)
@@ -1774,6 +1800,9 @@ void yawn_die_run(void)
             g_playerPosScratch.y   = 500;
             Effect_CreateBillboard(0, 0x0b, 0, head, &g_playerPosScratch, 0);
             Effect_CreateBillboard(0, 0x08, 0, head, &g_playerPosScratch, 0);
+            // Port-added, Dual Shock Ver. STAGE2 0x8011d318: the head bursts.
+            Vib_Large(5, 150, 0);
+            Vib_LargeRamp(45, 150, 0, 5);
         }
         Add_speedXZ((int)ew(ENTITY, 0x172));
         yawn_post_move(0x30);

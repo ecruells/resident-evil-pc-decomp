@@ -3,6 +3,7 @@
 // Enemy IDs: 0 (standard zombie), 1 (naked zombie)
 #include "Zombie.h"
 #include "../../DebugPrint.h"
+#include "../Vibration.h"
 #include <cstdlib>
 
 // Forward declarations for cross-TU functions
@@ -1678,6 +1679,10 @@ void zombie_attack(void)
         g_playerEntity.action_behavior = 0;
         g_playerEntity.action_state = 0;
         g_playerEntity.directionAngle = ENTITY->angle;
+        // Port-added, Dual Shock Ver. STAGE1 0x80109c74 (the same in all seven
+        // overlays): the grab.
+        Vib_Small(15, 0);
+        Vib_Large(6, 250, 0);
         break;
 
     case 1:
@@ -1718,6 +1723,9 @@ void zombie_attack(void)
                     damage = zombie_damage_normal_tbl[ENTITY->behavior_flags & 0x0F];
                 else
                     damage = zombie_damage_hard_tbl[ENTITY->behavior_flags & 0x0F];
+                // Port-added, Dual Shock Ver. 0x80109e6c / 0x80109e90: each bite.
+                Vib_Large(6, 250, 0);
+                Vib_Small(12, 0);
                 g_playerEntity.health -= damage;
                 Snd_em(3);
 
@@ -1791,6 +1799,8 @@ void zombie_attack(void)
         ENTITY->blend_counter = 3;
 
         if ((ENTITY->behavior_flags & ZOMBIE_FLAG_LAYING_DOWN) == 0) {
+            // Port-added, Dual Shock Ver. 0x8010a360: the standing zombie lets go.
+            Vib_Large(3, 250, 0);
             zombie_attack_withdraw();       // goto case 5
             break;
         }

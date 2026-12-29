@@ -119,6 +119,7 @@ struct TexSlot {
     int                     width;
     int                     height;
     unsigned int            serial;   // port-only: bumped on every release
+    BOOL                    smooth;   // port-only: SetTextureSmooth
 };
 
 #define MARNI_MAX_TEXTURES 2048
@@ -418,6 +419,7 @@ void MarniDX::Impl::ReleaseSlot(int idx)
     if (t.srv) { t.srv->Release();   t.srv = nullptr; }
     if (t.tex) { t.tex->Release();   t.tex = nullptr; }
     t.width = 0; t.height = 0;
+    t.smooth = FALSE;
     t.serial++;
 }
 
@@ -1119,6 +1121,20 @@ unsigned int MarniDX::TextureSerial(MarniHandle tex) const
     const Impl* p = m_pImpl;
     if (!p || tex <= 0 || tex >= MARNI_MAX_TEXTURES) return 0;
     return p->slots[tex].serial;
+}
+
+void MarniDX::SetTextureSmooth(MarniHandle tex)
+{
+    Impl* p = m_pImpl;
+    if (!p || tex <= 0 || tex >= MARNI_MAX_TEXTURES || !p->slots[tex].tex) return;
+    p->slots[tex].smooth = TRUE;
+}
+
+BOOL MarniDX::TextureSmooth(MarniHandle tex) const
+{
+    const Impl* p = m_pImpl;
+    if (!p || tex <= 0 || tex >= MARNI_MAX_TEXTURES) return FALSE;
+    return p->slots[tex].smooth;
 }
 
 void MarniDX::GetTextureSize(MarniHandle tex, int* w, int* h) const

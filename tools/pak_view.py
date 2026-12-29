@@ -75,7 +75,7 @@ class PakDecoder:
                 # emits the buffer from charCount DOWN to 0, so index 0 comes out
                 # LAST (FileLoader.cpp, 0x00425b20-0x00425b64). Any pak whose
                 # encoder used the KwKwK case decoded wrong here - which is how
-                # it was found, round-tripping tools/bss_to_pak.py output.
+                # it was found, round-tripping the launcher's tools/bss_to_pak.py output.
                 special = self.next_code <= code
                 lookup = prev_code if special else code
                 # decode_string (0x00425bc0): walk prefix chain (reversed)

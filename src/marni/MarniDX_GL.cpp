@@ -70,6 +70,7 @@ struct MarniDX::Impl {
         GLuint tex = 0;
         int w = 0, h = 0;
         unsigned int serial = 0;   // port-only: bumped on every release
+        BOOL smooth = FALSE;       // port-only: SetTextureSmooth
     } slots[MARNI_MAX_TEXTURES];
 
     void ReleaseSlot(MarniHandle h) {
@@ -77,6 +78,7 @@ struct MarniDX::Impl {
         if (slots[h].tex != 0) glDeleteTextures(1, &slots[h].tex);
         slots[h].tex = 0;
         slots[h].w = slots[h].h = 0;
+        slots[h].smooth = FALSE;
         slots[h].serial++;
     }
 
@@ -610,6 +612,20 @@ unsigned int MarniDX::TextureSerial(MarniHandle tex) const
     const Impl* p = m_pImpl;
     if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return 0;
     return p->slots[tex].serial;
+}
+
+void MarniDX::SetTextureSmooth(MarniHandle tex)
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return;
+    if (p->slots[tex].tex != 0) p->slots[tex].smooth = TRUE;
+}
+
+BOOL MarniDX::TextureSmooth(MarniHandle tex) const
+{
+    const Impl* p = m_pImpl;
+    if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return FALSE;
+    return p->slots[tex].smooth;
 }
 
 void MarniDX::GetTextureSize(MarniHandle tex, int* outWidth, int* outHeight) const

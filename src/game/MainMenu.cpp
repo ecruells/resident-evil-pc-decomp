@@ -15,7 +15,10 @@
 #include "../Globals.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
+#include "../system/Controllers.h"
 #include "../DebugPrint.h"
+#include "LocaleText.h"
 #include "FileLoader.h"
 #include "../marni/MarniSystem.h"
 #include "../marni/PSXTexture.h"
@@ -168,7 +171,7 @@ void FUN_00454fd0(int itemId, int mode, short x, short y);            // 0x00454
 // item box (0x2a) and the file-title x table are identical in both builds.
 static short item_name_left(void)
 {
-    return (GetAssetVersion() != 0) ? 0x22 : 0x30;
+    return (Locale_IsJapanese()) ? 0x22 : 0x30;
 }
 
 // g_ItemSlotsPointer is void* in the port; all slot access is byte-based.
@@ -1862,7 +1865,7 @@ void FUN_00454fd0(int itemId, int mode, short x, short y)
     // Game-text glyph width: 8px (fontus.tim) or 14px (FONT.TIM), both in an
     // 18-column grid — the Japanese draw_item_name (0x004912c0) is this same
     // loop with texU=(b%18)*14 and a +14 advance.
-    const int glyphW = (GetAssetVersion() != 0) ? 14 : 8;
+    const int glyphW = (Locale_IsJapanese()) ? 14 : 8;
 
     g_TextureDesc.flags = 0x40;
     g_TextureDesc.height = 0xe;
@@ -2235,7 +2238,7 @@ static int menu_file_state_machine(void)
             FILE_REQUEST = 2;
             FILE_BUSY = 1;
         }
-        if (GetAssetVersion() != 0) {
+        if (Locale_IsJapanese()) {
             jpn_file_book_advance(&DAT_00ac98b0[0]);
         } else {
             FUN_00481ab0(&DAT_00ac98b0[0]);
@@ -4617,7 +4620,7 @@ static void jpn_file_load_texture(const char* path, unsigned int texId, int mode
 // stale page is drawn while the reader fades in.
 static void file_load_book_cover(unsigned char book)
 {
-    if (GetAssetVersion() != 0) {
+    if (Locale_IsJapanese()) {
         jpn_file_load_texture(g_fileCoverNames[book], book + 0x90, 0);
     } else {
         pickup_load_texture(g_fileCoverNames[book], book + 0x90, 0);
@@ -4761,7 +4764,7 @@ static void jpn_file_screen_render(unsigned char* state)
         break;
     case 0x11:
         // Reload the cover of the book the reader came from.
-        if (GetAssetVersion() != 0) {
+        if (Locale_IsJapanese()) {
             jpn_file_load_texture(g_fileCoverNames[state[4]], state[4] + 0x90, 0);
         }
         state[2] = state[2] + 1;
@@ -4895,7 +4898,7 @@ static void jpn_file_list_advance(unsigned char* state)
 // file pickup both drive the reader through here.
 static void file_reader_advance(unsigned char* state)
 {
-    if (GetAssetVersion() != 0) {
+    if (Locale_IsJapanese()) {
         jpn_file_list_advance(state);
     } else {
         pickup_list_advance(state);
@@ -5146,17 +5149,17 @@ static void FUN_00481d00(unsigned char* state)
             // the JPN build has its own table (0x004af1f8) and draws the title
             // one pixel higher (0xc0 vs 0xc1).
             unsigned char entry = g_pickupKeyItemList[((int)state[4] + state[7] * 2) * 8 + state[5]];
-            short titleX = (GetAssetVersion() != 0)
+            short titleX = (Locale_IsJapanese())
                                ? (short)g_jpnFileTitleX[entry]
                                : (short)g_itemMaxCounts[entry + 0x10];
-            short titleY = (GetAssetVersion() != 0) ? (short)0xc0 : (short)0xc1;
+            short titleY = (Locale_IsJapanese()) ? (short)0xc0 : (short)0xc1;
             FUN_00454fd0(entry + 0x5f, 0x80,
                          (short)(titleX - g_ScreenOffsetX + 0x1e),
                          titleY - g_ScreenOffsetY);
 
             // Up/down scroll arrows (positions and blink texU). The JPN build
             // places them at x 0x6f instead of 0x67.
-            short arrowX = (GetAssetVersion() != 0) ? (short)0x6f : (short)0x67;
+            short arrowX = (Locale_IsJapanese()) ? (short)0x6f : (short)0x67;
             *(short*)(DAT_004d283c + 4) = (short)(arrowX - g_ScreenOffsetX);
             DAT_004d283c[0x0e] = (unsigned char)(state[0x11] * 8 - 0x30);
             *(short*)(DAT_004d283c + 6) = (short)(0xb7 - g_ScreenOffsetY);
@@ -5797,10 +5800,13 @@ static void draw_itembox_menu(void)
     unsigned char nameSlot = (DAT_00ae9f24 != 0) ? (DAT_00ae9f24 - 1) : 0x2f;
     short nameY = 0x23 - (unsigned short)SUBMENU_STATE_ID;
     sprintf(PRINT_TEXT_BUFFER, "_Nothing_");
+    // Port-only: the locale's globals/prompts.json "nothing" replaces it.
+    const unsigned char* nothingText = LocaleText_UiGlyphs("prompts", "nothing");
     unsigned char nameCount = 4 - (SUBMENU_STATE_ID == 0);
     do {
         if (g_itemboxSlots[nameSlot].Id == 0) {
-            PrintText8x14(0x2a, nameY, 0x83, 0);
+            if (nothingText != NULL) PrintText8x14Glyphs(0x2a, nameY, 0x83, 0, nothingText);
+            else PrintText8x14(0x2a, nameY, 0x83, 0);
         } else {
             FUN_00454fd0(g_itemboxSlots[nameSlot].Id, 0x80, 0x2a, nameY);
         }
@@ -6240,6 +6246,14 @@ static void FUN_0044eb30(void)
     DAT_00ae9f68 = FUN_0040a990(g_viewerSvecBe0fa0.y, g_viewerSvecBe0fa0.x);
 }
 
+// Port addition: an item function's key (KeyDef) or pad button (controller.ini)
+// is held. `function` is one of padcfg's last four, in the key slots' order.
+static BOOL viewer_item_input(int function)
+{
+    const int slot = ITEM_KEY_SLOT + function - padcfg::TURN_RIGHT;
+    return (g_pMasterInputState.keyboardPrev & (1u << slot)) != 0 || Controllers_Held(function);
+}
+
 // (0x0044e660) - Viewer action 0: display mode (rotation + examine confirm)
 static void FUN_0044e660(void)
 {
@@ -6326,8 +6340,21 @@ static void FUN_0044e660(void)
             } else {
                 DAT_00ae9f50 = 0;
             }
+            // Port addition: the examine keys and pad buttons (viewer_item_input).
+            // They come before the aim button's zoom below, which shares R1 by default.
+            const BOOL turnRight = viewer_item_input(padcfg::TURN_RIGHT);
+            const BOOL turnLeft = viewer_item_input(padcfg::TURN_LEFT);
+            const BOOL zoomIn = viewer_item_input(padcfg::ZOOM_IN);
+            const BOOL zoomOut = viewer_item_input(padcfg::ZOOM_OUT);
+            if (turnRight != turnLeft) DAT_00ae9f4e = turnRight ? -0x20 : 0x20;
+            if (zoomIn != zoomOut) {
+                DAT_00aea04c = DAT_00aea04c + (zoomIn ? 0x64 : -0x64);
+                if (DAT_00aea04c > 0x2920) DAT_00aea04c = 0x2920;
+                if (DAT_00aea04c < 0x1980) DAT_00aea04c = 0x1980;
+            }
             // Aim button (raw 0x08) zooms without needing shift
-            if ((g_PlayerPadHeld & 0x08) != 0) {
+            if (turnRight || turnLeft || zoomIn || zoomOut) {
+            } else if ((g_PlayerPadHeld & 0x08) != 0) {
                 DAT_00aea04c = DAT_00aea04c - 0x64;
                 if (DAT_00aea04c < 0x1980) DAT_00aea04c = 0x1980;
             } else if ((g_PlayerPadHeld & 0x1000) != 0) {

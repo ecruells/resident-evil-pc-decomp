@@ -96,6 +96,7 @@
 #include "EntityCommon.h"
 #include "../../Globals.h"
 #include "../BioCard.h"
+#include "../Vibration.h"
 #include "../../DebugPrint.h"
 #include "../SpriteRenderer.h"           // TextureDraw queue + SPRITE_CLASS_*
 #include "../../marni/MarniSystem.h"     // MarniCreateTexture
@@ -2332,6 +2333,8 @@ void em_scd_behavior_break_glass(void)
         g_playerPosScratch.z = 5000;
         Effect_CreateBillboard(1, 0, 0, nullptr, &g_playerPosScratch, 0);
         Play3DSnd(2, 0x19, 0, (int)&g_playerPosScratch);
+        // Port-added, Dual Shock Ver. STAGE3 0x8012b3b0: the glass cracks.
+        Vib_LargeRamp(10, 150, 80, 0);
     }
 
     if (ty_frame() == 0x55) {
@@ -2342,6 +2345,13 @@ void em_scd_behavior_break_glass(void)
         g_main_state_flags |= MSF_VOICE_PLAYING;
         Play3DSnd(2, 0x1a, 0, (int)&g_playerPosScratch);
         Play3DSnd(2, 0x1b, 0, (int)&g_playerPosScratch);
+        // Port-added, Dual Shock Ver. STAGE3 0x8012b4a8: the Tyrant bursts out.
+        Vib_Small(8, 0);
+        Vib_Large(10, 250, 0);
+        Vib_LargeRamp(15, 250, 80, 10);
+        Vib_Small(4, 25);
+        Vib_Small(4, 32);
+        Vib_Small(8, 40);
     }
 
     if (ty_frame() == 0x59) {
@@ -2533,6 +2543,16 @@ void em_scd_behavior_rocket_death(void)
         ENTITY->speed.y = (short)((short)cam[1] + (short)((1000 - ei(ENTITY, 0x38)) / 0x32));
         ENTITY->speed.z = (short)((cam[2] - ei(ENTITY, 0x3c)) / 0x32);
 
+        // Port-added, Dual Shock Ver. STAGE3 0x8012f868: the Tyrant blows apart.
+        Vib_Small(5, 0);
+        Vib_LargeRamp(5, 100, 250, 0);
+        Vib_Large(15, 250, 5);
+        Vib_LargeRamp(30, 250, 60, 20);
+        Vib_Large(20, 60, 50);
+        Vib_LargeRamp(75, 60, 0, 70);
+        Vib_Small(2, 7);
+        Vib_Small(15, 11);
+
         // NO return here: the original falls straight into the sub-1 body
         // (0x0045eb01 stores speed.z, 0x0045eb0a is sub 1's `ticks == 2` test).
         // So the first blast frame runs in the SAME call, before any joint
@@ -2701,6 +2721,7 @@ void em_scd_behavior_anim(void)
         eub(ENTITY, 0x8c) = 0x1f;
         ty_anim() = 10;
         ty_speed() = 0;
+        Vib_Large(30, 80, 0);   // Port-added, Dual Shock Ver. STAGE3 0x80131430
     } else if (ty_sub() != 1) {
         return;
     }
@@ -3112,6 +3133,10 @@ void player_tyrant_stagger(short startSpeed, int decay, int bloodY, int pushBias
         g_playerEntity.isBeingAttackedFlag = 1;
         g_playerEntity.unk_8c = 3;
         g_playerEntity.move_speed_current = (unsigned short)startSpeed;
+        // Port-added, Dual Shock Ver. STAGE3 0x80128ea4 / 0x8012925c: the blow.
+        Vib_Small(6, 0);
+        Vib_LargeRamp(8, 80, 200, 3);
+        Vib_LargeRamp(5, 200, 0, 11);
     } else if (sub != 1) {
         if (sub == 2) {
             // Hand the player back to the controller.
@@ -3179,6 +3204,10 @@ void player_tyrant_hit_02(void)
         g_playerEntity.attackAnim = 5;
         g_playerEntity.unk_8c = 4;
         g_playerEntity.move_speed_current = 900;
+        // Port-added, Dual Shock Ver. STAGE3 0x80129618: the knock-back launch.
+        Vib_Small(6, 0);
+        Vib_LargeRamp(8, 80, 200, 3);
+        Vib_LargeRamp(20, 200, 0, 11);
         // fallthrough
     case 1: {
         g_playerEntity.move_speed_current = (unsigned short)
@@ -3270,6 +3299,9 @@ void player_tyrant_hit_02(void)
         Effect_CreateBillboard(9, 0x11, 0, &j[0].world, &g_playerPosScratch, 0);
         Effect_CreateBillboard(9, 0x11, 0, &j[3].world, &g_playerPosScratch, 0);
         Effect_CreateBillboard(9, 0x11, 0, &j[6].world, &g_playerPosScratch, 0);
+        // Port-added, Dual Shock Ver. STAGE3 0x80129c80: the wall slam.
+        Vib_LargeRamp(5, 100, 250, 0);
+        Vib_LargeRamp(30, 250, 0, 5);
         // fallthrough
     }
     case 6:

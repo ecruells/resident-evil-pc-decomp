@@ -20,6 +20,8 @@
 #include <cstring>
 #include <cstdio>
 #include "../system/AssetPath.h"
+#include "LocaleText.h"
+#include "OptionsText.h"
 
 // ============================================================================
 // Forward declarations for unimplemented functions
@@ -330,24 +332,61 @@ static constexpr auto s_optText_LTurn        = STR("L.TURN");          // 0x004c
 static constexpr auto s_optText_SubScreen    = STR("SUB SCREEN");      // 0x004c4368
 static constexpr auto s_optText_Option       = STR("OPTION");          // 0x004c4378
 
+// Port-only: every label can come from the locale's globals/options.json
+// (LocaleText.h) under the key beside it; without one the release's string
+// is drawn. The names below stay the original's label pointers, so the draw
+// code reads as it did.
+static const unsigned char* opt_locale_text(const char* key, const unsigned char* builtin)
+{
+    const unsigned char* t = LocaleText_UiGlyphs("options", key);
+    return (t != NULL) ? t : builtin;
+}
+
 // Label text pointers
-static const unsigned char* const s_optLabelText_Action     = s_optText_ActionSelect;
-static const unsigned char* const s_optLabelText_Cancel     = s_optText_DashCancel;
-static const unsigned char* const s_optLabelText_Start      = s_optText_GetReady;
-static const unsigned char* const s_optLabelText_LRotate    = s_optText_FwdUAttack;
-static const unsigned char* const s_optLabelText_RRotate    = s_optText_BackLAttack;
-static const unsigned char* const s_optLabelText_Run        = s_optText_RTurn;
-static const unsigned char* const s_optLabelText_Aim        = s_optText_LTurn;
-static const unsigned char* const s_optLabelText_QuickTurn  = s_optText_SubScreen;
-static const unsigned char* const s_optLabelText_Map        = s_optText_Option;
+#define s_optLabelText_Action     opt_locale_text("action_select", s_optText_ActionSelect)
+#define s_optLabelText_Cancel     opt_locale_text("dash_cancel", s_optText_DashCancel)
+#define s_optLabelText_Start      opt_locale_text("get_ready", s_optText_GetReady)
+#define s_optLabelText_LRotate    opt_locale_text("fwd_u_attack", s_optText_FwdUAttack)
+#define s_optLabelText_RRotate    opt_locale_text("back_l_attack", s_optText_BackLAttack)
+#define s_optLabelText_Run        opt_locale_text("r_turn", s_optText_RTurn)
+#define s_optLabelText_Aim        opt_locale_text("l_turn", s_optText_LTurn)
+#define s_optLabelText_QuickTurn  opt_locale_text("sub_screen", s_optText_SubScreen)
+#define s_optLabelText_Map        opt_locale_text("option", s_optText_Option)
 
 // Joystick button name text resources (0x004c0540)
-static constexpr auto s_joyBtnText_Action   = STR("ACTION");     // 0x004c0540
-static constexpr auto s_joyBtnText_Dash     = STR("DASH");       // 0x004c0548
-static constexpr auto s_joyBtnText_GetReady = STR("GET READY");  // 0x004c0550
-static constexpr auto s_joyBtnText_Menu     = STR("MENU");       // 0x004c0560
-static constexpr auto s_joyBtnText_Option   = STR("OPTION");     // 0x004c0568
-static constexpr auto s_joyBtnText_NotUsed  = STR("NOT USED");   // 0x004c0570
+static constexpr auto s_joyBtnStr_Action   = STR("ACTION");     // 0x004c0540
+static constexpr auto s_joyBtnStr_Dash     = STR("DASH");       // 0x004c0548
+static constexpr auto s_joyBtnStr_GetReady = STR("GET READY");  // 0x004c0550
+static constexpr auto s_joyBtnStr_Menu     = STR("MENU");       // 0x004c0560
+static constexpr auto s_joyBtnStr_Option   = STR("OPTION");     // 0x004c0568
+static constexpr auto s_joyBtnStr_NotUsed  = STR("NOT USED");   // 0x004c0570
+#define s_joyBtnText_Action    opt_locale_text("pad_action", s_joyBtnStr_Action)
+#define s_joyBtnText_Dash      opt_locale_text("pad_dash", s_joyBtnStr_Dash)
+#define s_joyBtnText_GetReady  opt_locale_text("pad_get_ready", s_joyBtnStr_GetReady)
+#define s_joyBtnText_Menu      opt_locale_text("pad_menu", s_joyBtnStr_Menu)
+#define s_joyBtnText_Option    opt_locale_text("pad_option", s_joyBtnStr_Option)
+#define s_joyBtnText_NotUsed   opt_locale_text("pad_not_used", s_joyBtnStr_NotUsed)
+
+// The release's labels for [Debug] ExportLocale, under the same keys.
+void OptionsMenu_ExportText(LocaleUiSink& sink)
+{
+    sink.Bytes("action_select", s_optText_ActionSelect);
+    sink.Bytes("dash_cancel", s_optText_DashCancel);
+    sink.Bytes("get_ready", s_optText_GetReady);
+    sink.Bytes("fwd_u_attack", s_optText_FwdUAttack);
+    sink.Bytes("back_l_attack", s_optText_BackLAttack);
+    sink.Bytes("r_turn", s_optText_RTurn);
+    sink.Bytes("l_turn", s_optText_LTurn);
+    sink.Bytes("sub_screen", s_optText_SubScreen);
+    sink.Bytes("option", s_optText_Option);
+    sink.Bytes("pad_action", s_joyBtnStr_Action);
+    sink.Bytes("pad_dash", s_joyBtnStr_Dash);
+    sink.Bytes("pad_get_ready", s_joyBtnStr_GetReady);
+    sink.Bytes("pad_menu", s_joyBtnStr_Menu);
+    sink.Bytes("pad_option", s_joyBtnStr_Option);
+    sink.Bytes("pad_not_used", s_joyBtnStr_NotUsed);
+    sink.Table("menu", kOptionsText, kOptionsTextCount);   // GameOptions.cpp's
+}
 
 // sprintf format strings
 static const char s_fmt_c[] = "%c";   // 0x004c05c4

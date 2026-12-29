@@ -66,6 +66,7 @@
 // ============================================================================
 #include "EntityCommon.h"
 #include "../../Globals.h"
+#include "../Vibration.h"
 #include <cstdlib>
 
 extern void ResetJointTransforms(void);                            // 0x0048bad0
@@ -971,6 +972,9 @@ static void chimera_behavior_swipe(void) // 0x00439ad0
         g_playerEntityPointer.action_behavior = (unsigned char)(facing + 0x66);
         Play3DSnd(3, g_playerEntityPointer.isBeingAttackedFlag, 0, (int)CH_PLAYER_T);
         Snd_em(5);
+        // Port-added, Dual Shock Ver. STAGE5 0x801136f4: the swipe lands.
+        Vib_Small(8, 0);
+        Vib_Large(5, 250, 4);
 
         chimera_seed_from_dead_move();
         if (player_distance_z != 0) {
@@ -1026,6 +1030,8 @@ static void chimera_behavior_grabhold(void) // 0x00439df0
         g_playerEntityPointer.isBeingAttackedFlag = 1;
         g_playerEntityPointer.animationId = 6;
         g_playerEntityPointer.animFrameId = 9;
+        // Port-added, Dual Shock Ver. STAGE5 0x80113b94: the grab.
+        Vib_Large(20, 180, 0);
     } else if (state != 1) {
         if (state != 2) {
             return;
@@ -1061,6 +1067,9 @@ static void chimera_behavior_grabhold(void) // 0x00439df0
                                &g_playerPosScratch, 0);
         Play3DSnd(3, 1, 0, (int)CH_PLAYER_T);
         Snd_em(6);
+        // Port-added, Dual Shock Ver. STAGE5 0x80113e18: the bite.
+        Vib_Small(10, 0);
+        Vib_LargeRamp(15, 250, 0, 8);
         JointStruct* joints = ENTITY->jointsStructs;
         chimera_seed_from_dead_move();
         Effect_CreateBillboard(0, 0, 0, (char*)joints + 0x32c, &g_playerPosScratch, 0);
@@ -1327,6 +1336,9 @@ static void chimera_behavior_spit(void) // 0x0043a7e0
             g_playerEntityPointer.action_behavior = (unsigned char)(facing + 0x66);
             Play3DSnd(3, 1, 0, (int)CH_PLAYER_T);
             Snd_em(6);
+            // Port-added, Dual Shock Ver. STAGE5 0x80115090: the acid hits.
+            Vib_Small(8, 0);
+            Vib_Large(5, 250, 4);
             chimera_seed_from_dead_move();
             Effect_CreateBillboard(0, 0, 0, (char*)joints + 0x32c, &g_playerPosScratch, 0);
             JointApplyColorTint((JointStruct*)((char*)joints + 0x2e8), 0x10, 0x20, (void*)0x60);
@@ -1500,6 +1512,9 @@ static void chimera_behavior_claw(void) // 0x0043ad00
         g_playerEntityPointer.isBeingAttackedFlag = (unsigned char)(facing + 1);
         g_playerEntityPointer.action_behavior = (unsigned char)(facing + 0x66);
         Play3DSnd(3, 0, 0, (int)CH_PLAYER_T);
+        // Port-added, Dual Shock Ver. STAGE5 0x80115bb0: the claw.
+        Vib_Small(3, 0);
+        Vib_Large(5, 180, 0);
     }
 
     if (Joint_move(0, ENTITY->animHeader, ENTITY->animBase, 0x400) != 0) {

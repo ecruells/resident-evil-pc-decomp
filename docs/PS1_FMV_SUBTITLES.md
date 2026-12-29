@@ -143,18 +143,10 @@ folder of the **JPN** tree, because `Ps1FmvSubtitles` builds its path from the
 compile-time `GAME_DATA_ROOT_JPN` (`.\assets\JPN\data\` in a dev build,
 `.\jpn\data\` retail) rather than from `config.ini [Assets] Path`.
 
-The asset migrator does the same job from the GUI, from either tab:
-
-- **PC Assets** -> *Add PS1 assets from a PS1 disc image* -> *Prologue FMV
-  subtitles*, decoding into `<asset base>/JPN/Data/jimaku*.png`
-  (`PcMigrationOptions::ps1FmvSubtitles`, decoder
-  `tools/asset_migrator/src/core/Jimaku.{h,cpp}`).
-- **Director's Cut** -> *Prologue FMV subtitles* (on by default), decoding the DC
-  disc's own `JIMAKU*.RGB` into `<target>/JPN/Data/jimaku*.png`
-  (`DcMigrationOptions::fmvSubtitles`).
-
-Both land in the JPN tree on purpose: that is the only path the loader reads
-from, so a copy in the `DC/` overlay would never be loaded. The decoder is
-byte-identical to `decode_jimaku.py` for all three planes (see
-`tools/asset_migrator/README.md`); `re1am_selftest jimaku <image> <outdir>`
-runs it headlessly.
+The launcher does the same job when it imports a disc that has them (as the
+locale's `data/jimaku*.webp` and `jimaku.json`; decoder `src/core/Jimaku.{h,cpp}`
+there). The game still reads the PNG set an earlier import, or the command above,
+left in `JPN/Data`. That set belongs in the JPN tree: a copy in the `DC/` overlay
+is never loaded. The launcher's decoder is
+byte-identical to `decode_jimaku.py` for all three planes; `relauncher_cli jimaku <image> <outdir>`
+runs it.

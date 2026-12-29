@@ -39,6 +39,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from launcher_repo import CORE  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 LOADER = os.path.join(REPO, 'src', 'game', 'EntityModelLoader.cpp')
@@ -49,11 +52,6 @@ VCXPROJ = os.path.join(REPO, 'Game.vcxproj')
 CMAKELISTS = os.path.join(REPO, 'CMakeLists.txt')
 
 BLOCK_ENTRIES = 53
-# Rows the port appends after the two character blocks: the bonus outfits
-# (src/game/Bonus.h, EMD_ROW_BONUS_FIRST..). They are reached by row number
-# from LoadEntityEMD's bonus override, never through the block formula.
-BONUS_ROWS = 6
-
 # What the Saturn's table holds at the indices it claims, as
 # (model index, entity type, Chris file, Jill file).
 EXPECTED = [
@@ -92,9 +90,7 @@ def check(cond, msg):
 def port_emd_table(src):
     """The port's g_emdPathTable as a list of file names, or None.
 
-    The first 106 are the original's two 53-entry character blocks, which is
-    all this script indexes; the port appends six bonus-outfit rows after them
-    (src/game/Bonus.h).
+    106 rows: the original's two 53-entry character blocks.
     """
     m = re.search(r'g_emdPathTable\[\d+\]\[\d+\]\s*=\s*\{(.*?)\n\};', src, re.S)
     if not m:
@@ -154,23 +150,22 @@ def check_model_table(saturn_src, port_table):
 
 OUTFITS = [
     # (model index, OG/DC costume index it replaces, Chris file, Jill file,
-    #  disc files the migrator reads for them)
+    #  disc files the launcher reads for them)
     (28, 0x33, 'EM1060.EMD', 'EM1160.EMD', ('EM1030.EMD', 'EM1031.EMD')),
     (29, 0x34, 'EM1061.EMD', 'EM1161.EMD', ('EM1032.EMD', 'EM1033.EMD')),
 ]
 DC_HDR = os.path.join(REPO, 'src', 'game', 'dc', 'EntityModels.h')
-OVERLAY_SRC = os.path.join(REPO, 'tools', 'asset_migrator', 'src', 'core',
-                           'SaturnOverlay.cpp')
+OVERLAY_SRC = os.path.join(CORE, 'SaturnOverlay.cpp')
 
 
 def check_outfits(saturn_src, saturn_hdr, port_table):
     """The Saturn's alternate outfits must not collide with the OG's or the DC's.
 
     The disc names them EM1030..EM1033 - the same names the PC and the DC give
-    their own (different) alternate outfits - so the migrator renames them and
+    their own (different) alternate outfits - so the launcher renames them and
     the port reaches them by model-table index. This checks both halves: the
     indices are placeholders in both blocks and are none of the DC's or the OG
-    costume's, and the migrator writes exactly the files the port asks for.
+    costume's, and the launcher writes exactly the files the port asks for.
     """
     dc = open(DC_HDR, encoding='utf-8', errors='replace').read()
     dc_indices = {int(v, 0) for v in re.findall(
@@ -187,7 +182,7 @@ def check_outfits(saturn_src, saturn_hdr, port_table):
                   (index, costume, chris, jill, disc)) + 1, index))
         for out, src in ((chris, disc[0]), (jill, disc[1])):
             check(re.search(r'\{\s*"%s"\s*,\s*"%s"' % (src, out), overlay) is not None,
-                  'the migrator converts disc %s into %s' % (src, out))
+                  'the launcher converts disc %s into %s' % (src, out))
             # No release uses these names for anything else. The port's own
             # bonus rows do name the second outfit - they are copies of this
             # very model in the base tree - so only the release rows count.
@@ -302,9 +297,9 @@ def main():
     if not check(port_table is not None,
                  'read the port\'s g_emdPathTable'):
         return 1
-    check(len(port_table) == BLOCK_ENTRIES * 2 + BONUS_ROWS,
-          'the port\'s g_emdPathTable has %d entries (%d per block + %d bonus rows)'
-          % (len(port_table), BLOCK_ENTRIES, BONUS_ROWS))
+    check(len(port_table) == BLOCK_ENTRIES * 2,
+          'the port\'s g_emdPathTable has %d entries (%d per block)'
+          % (len(port_table), BLOCK_ENTRIES))
 
     check_model_table(saturn_src, port_table)
     check_outfits(saturn_src, saturn_hdr, port_table)
