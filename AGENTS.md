@@ -229,6 +229,9 @@ repository.
 - Its `src/shared` holds copies of `LocaleTextCodec`, `PrintText.h`,
   `JpnFontTable.h`, `ControllerDefs.h`, `HdTextureHash.h` and `simplewebp.h`: after changing one
   here, run its `tools/sync_shared.py --write`.
+- The window icon is `icon.ico` beside the executable, chosen in the launcher's last
+  setup step from the imported releases (its `src/core/GameIcon.cpp`). The Linux build
+  reads only uncompressed 32-bit entries, which is what the launcher writes.
 - Full-screen `.pix` / 16 bpp `.tim` files may be stored as `.webp` of the same
   name (`LoadScreenWebp`, `FileLoader.cpp`).
 - `verify_saturn_battle.py`, `verify_saturn_models.py` and

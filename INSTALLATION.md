@@ -33,6 +33,7 @@ and Dual Shock Ver. discs, the Saturn disc and HD packs. It writes:
 | `DC/` | the Director's Cut |
 | `SATURN/` | the Saturn version, any region |
 | `HD/` | HD packs |
+| `icon.ico` | the window icon: the GOG version's, the PC executable's or a PlayStation disc's memory card icon, whichever you pick |
 
 The same importers run from the command line as `relauncher_cli`; its
 repository's `tools/` has Python scripts for single conversions

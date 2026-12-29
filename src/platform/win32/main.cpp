@@ -467,6 +467,20 @@ BOOL InitSoftwareRenderer(void)
 // CreateGameWindow - Register class and create the game window
 // 0x00441bfc
 // ============================================================================
+// Port-only: icon.ico beside the executable, which the launcher takes from the
+// release the player imported: this build has no resources, so the original's
+// icon (103) is not in it. NULL when there is no such file.
+static HICON LoadGameIcon(int widthMetric, int heightMetric)
+{
+    char dir[MAX_PATH];
+    char path[MAX_PATH];
+    if (!plat_exe_dir(dir, sizeof(dir))) return NULL;
+    int n = snprintf(path, sizeof(path), "%s\\icon.ico", dir);
+    if (n < 0 || n >= (int)sizeof(path)) return NULL;
+    return (HICON)LoadImageA(NULL, path, IMAGE_ICON, GetSystemMetrics(widthMetric),
+                             GetSystemMetrics(heightMetric), LR_LOADFROMFILE);
+}
+
 BOOL CreateGameWindow(int nCmdShow)
 {
     DWORD dwStyle;
@@ -516,16 +530,18 @@ BOOL CreateGameWindow(int nCmdShow)
     }
     
     // Register window class
-    WNDCLASSA wc = {};
+    WNDCLASSEXA wc = { sizeof(wc) };
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = WindowProc;
     wc.hInstance = g_hInstance;
-    wc.hIcon = LoadIconA(g_hInstance, MAKEINTRESOURCEA(103));
+    wc.hIcon = LoadGameIcon(SM_CXICON, SM_CYICON);
+    wc.hIconSm = LoadGameIcon(SM_CXSMICON, SM_CYSMICON);
+    if (wc.hIcon == NULL) wc.hIcon = LoadIconA(g_hInstance, MAKEINTRESOURCEA(103));
     wc.hCursor = LoadCursorA(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = "RESIDENT EVIL";
     
-    RegisterClassA(&wc);
+    RegisterClassExA(&wc);
     
     // Create window
     g_hWnd = CreateWindowExA(dwExStyle,
