@@ -31,20 +31,31 @@ original's quirks are preserved rather than cleaned up.
   `game_options_state` (`src/game/GameOptions.cpp`), a state of its own with
   four pages: DISPLAY, INPUT, GAME (the `[Game]` keys and the region; Mode and
   region are written to config.ini and take effect on the next start) and
-  BONUS. Bonuses (outfits, bonus weapons) are kept across saves and modes in
-  `<save folder>/bonus.dat` (`src/game/Bonus.h` has the unlock rules); a chosen
-  outfit overrides every release's costume logic in `LoadEntityEMD`, and also
-  dresses that character's cutscene NPC (`LoadNpcOutfit`: the outfit's mesh and
-  texture on the NPC's own skeleton and animations, as the DC builds its own).
+  BONUS. Bonuses (outfit unlocks, bonus weapons) are kept across saves and modes in
+  `<save folder>/bonus.dat` (`src/game/Bonus.h` has the unlock rules).
+
+- **Outfits (port-added, no original address).** An outfit is a folder,
+  `<base tree>/Enemy/outfits/<chris|jill|rebecca>/<id>/` with `outfit.json` and
+  `MODEL.EMD` (`src/game/Outfits.h` has the format). The launcher writes the
+  releases' own there (`src/core/Outfits.cpp`), players add theirs with its Outfits
+  page. The choice is `config.ini [Outfits]`, by folder name; `default` = no
+  override. A chosen outfit overrides every release's costume logic in
+  `LoadEntityEMD`, and also dresses that character's cutscene NPC
+  (`LoadNpcOutfit`: the outfit's mesh and texture on the NPC's own skeleton and
+  animations, as the DC builds its own). `CheckPlayerModel` refuses a file the
+  engine could not take; the launcher's `checkPlayerModel`
+  (`src/core/PlayerModel.cpp`) must keep the same limits.
 
 - **Director's Cut - Dual Shock Ver. (SLUS_007.47) features.** All
   port-added on top of every mode and off by default: the content warning
-  before the logos (`LogosScreen.cpp`), the Dual Shock soundtrack / re-scored
-  movies (`<tree>/Sound|Movie/DUALSHOCK`, `SetAssetDualShock`), mono output and
+  before the logos (`LogosScreen.cpp`), alternative soundtracks (`[Sound]
+  Soundtrack` = `DUALSHOCK` or `SATURN`, `<tree>/Sound/alt/<name>`) and re-scored
+  movies (`<tree>/Movie/DUALSHOCK`; both `SetAssetAlternates`), mono output and
   BGM/SE volume (OPTIONS > AUDIO, `Sound_SetBankIsBgm`), the analog stick modes
   (`src/marni/PadAnalog.h`) and vibration (`src/game/Vibration.cpp`, including
-  the DS rooms' SCD opcodes 0x4F-0x52, gated on `DC/DUALSHOCK.TXT`). The DC tab
-  of the asset migrator imports that disc. See `docs/DUALSHOCK_VERSION.md`.
+  the DS rooms' SCD opcodes 0x4F-0x52: rooms of a `DC/` with `DUALSHOCK.TXT`, and
+  base-tree rooms listed in `<tree>/VIBRATION.TXT`, into which the launcher grafts
+  them). See `docs/DUALSHOCK_VERSION.md`.
 
 - **WebP backgrounds and HD textures (port-added, no original address).** A
   `Stage<n>/rc*.webp` stands in for the `.pak` of the same name
@@ -142,7 +153,6 @@ of guessed. Run them from the repo root.
 - `mine_room_scd.py` — dump and decode an RDT's per-frame SCD room script.
 - `scd_widths.py` — derive SCD command argument widths from the original's dispatch table (`0x4c1110`).
 - `progress_report.py` — how many original functions are implemented in `src/` (needs a Ghidra function-entry dump; see its header).
-- `gen_ps1_audio_manifest.py` — name every PS1 sound effect, voice clip and BGM track after the PC `.wav` it replaces (PC slot tables for the candidates, audio correlation to confirm) and emit the asset migrator's `Ps1AudioManifest.h`. Needs a raw PS1 image.
 
 **Verifiers — run them after touching what they cover**
 - `verify_msg_encoding.py` — replicates the `STR()` `Encoded` constructor and compares the encoded global messages against the original bytes.
@@ -155,24 +165,19 @@ of guessed. Run them from the repo root.
 - `verify_saturn_models.py` — the Saturn's two model-table entries (type `0x16` → `em1016`, `0x17` → `em1017`, both character blocks) against the port's own `g_emdPathTable` in `EntityModelLoader.cpp`, the Tick loader swap's guard width, the `g_bSaturnMode` gating, both build files, and the four models in `assets/SATURN/Enemy/`. It also fails on **any basename collision in `Game.vcxproj`**: MSVC names objects after the basename, so `dc/EntityModels.cpp` and `saturn/EntityModels.cpp` shared one `.obj` and the link lost four `dc_*` symbols. That is why the file is `SaturnModels.*`.
 - `verify_saturn_tick.py` — the Tick is **not** a reskinned Hunter: stage byte 2 loads `GAME2.PRG`, whose Hunter is its own build (a stretching-arm stab, a keyframe animator, a retuned variant-2 layer). Checks the module/table mapping out of the three update tables (type 6 is a real function in GAME1/2/5 and an `rts` stub in GAME3/4), that the Tick's keyframe units are the PS1 section's and that `EM1016`'s PS1 section is the Hunter's byte for byte, the hand-copied pounce-roll table, the literals the port's constants come from (`cmp/eq #85`, the state block, the four doubles behind `0x0606E330`, the 800 tip radius), that `SaturnTickAnim.cpp` is current, both build files, no basename collision, and every hook behind `g_bSaturnMode`. Function map in `docs/SATURN_VERSION_ANALYSIS.md` §4i.
 - `gen_tick_tables.py` — turn `GAME2.PRG`'s three Tick animations (`0x0609B878`: walk `0x80`, stab wind-up `0x81`, retract `0x82`; 8-byte `{time, x, y, z}` keys ending in `0xFFFE`) into `src/game/saturn/SaturnTickAnim.cpp`. `--check` exits 1 when the checked-in file is stale.
-- `verify_saturn_battle.py` — the Battle Game's data: the arena → campaign room table at `GAME1 0x06092B5C`, the arena spawn table at `GAME5 0x060958A8` and the per-room "has enemies" flags at `0x060959A0` (17 single **bytes**, bit 0 per room — read as u16 they match nothing) all read back out of the disc and compared against `src/game/saturn/SaturnBattle.cpp`; the opening message re-encoded from the C++ `STR()` and compared to `GAME5 0x0609E979`; each arena's campaign background pak present; the three rest rooms cross-checked against their door records; the stage/room constants and the `STAGE_ARRANGE_FIRST` coupling; the unlock's card offset and the `[Game] BattleGame` config key that replaces the Saturn's port-2 cheat; the third title item falling through to the load screen rather than chaining `game_start`; the arena index derived from the room byte and never stored; every call site gated so OG/DC cannot reach it — including `saturn_battle_end_run()`, without which the arena background redirect outlives a run and puts the next campaign game in arena 1's room; and the Battle Game's music: the arena BGM group/state tables against `GAME5 0x0609ACCC`/`0x0609ACDC`, group `0x40` = `BATTLE.CDP`, the game's track names against the migrator's `kSaturnMusic`, and the end-of-run fanfare.
+- `verify_saturn_battle.py` — the Battle Game's data: the arena → campaign room table at `GAME1 0x06092B5C`, the arena spawn table at `GAME5 0x060958A8` and the per-room "has enemies" flags at `0x060959A0` (17 single **bytes**, bit 0 per room — read as u16 they match nothing) all read back out of the disc and compared against `src/game/saturn/SaturnBattle.cpp`; the opening message re-encoded from the C++ `STR()` and compared to `GAME5 0x0609E979`; each arena's campaign background pak present; the three rest rooms cross-checked against their door records; the stage/room constants and the `STAGE_ARRANGE_FIRST` coupling; the unlock's card offset and the `[Game] BattleGame` config key that replaces the Saturn's port-2 cheat; the third title item falling through to the load screen rather than chaining `game_start`; the arena index derived from the room byte and never stored; every call site gated so OG/DC cannot reach it — including `saturn_battle_end_run()`, without which the arena background redirect outlives a run and puts the next campaign game in arena 1's room; and the Battle Game's music: the arena BGM group/state tables against `GAME5 0x0609ACCC`/`0x0609ACDC`, group `0x40` = `BATTLE.CDP`, the game's track names against the launcher's `kSaturnMusic`, and the end-of-run fanfare.
 - `verify_saturn_ram.py` — read a live disc through **Yaba Sanshiro's MCP debug server** (127.0.0.1:9640, streamable-HTTP JSON-RPC on `POST /mcp`; not registered in `.mcp.json`) and match each module's bytes against the SH-2 RAM dump. This is how the load addresses were found: `0.BIN` at `0x06004000`, the eleven `.PRG` overlays all at `0x0602B000`. `step`/`breakpoint`/`exec_history` also need `set_debug_option {"cpu_core":"interpreter"}`.
 - `saturn_module_dump.py` — dump a module's live image out of emulator RAM (`check <mod>` compares disc vs live, `dump <mod>` writes it; also `list`, `status`). **The `.PRG`s are NOT compressed**: a module is the disc file loaded verbatim at `0x0602B000` (GAME1: 309 of 460,608 bytes differ, all runtime data) plus BSS past its end, so for static analysis import the disc `.PRG` directly. The old "compressed tail past +0x6710" claim came from a hexdump-parser bug (it read the ASCII column as bytes and shifted the image 1-2 bytes in patches), now fixed here and in `verify_saturn_ram.py`; any `.ram` dumped before the fix is suspect.
 - `saturn_rdt.py` — what is known about the Saturn `.RDT`: `header` (differencing all 363 rooms), `cameras` (structural search for the 0x2C array by its `fov` field), `stride` (any fixed-stride array of N fov-like int32s, all strides/byte phases/endiannesses). **Every detector is validated against the PS1 disc first**, because the Saturn header is restructured (one constant byte offset, and the 4-byte stub rooms are 5 bytes) and the RDT is little-endian on *both* discs. Its negatives were measured on *packed* bytes; run the detectors on a `saturn_room.py rdt` decode instead.
 - `saturn_bp.py` — arm/catch the module decompressor `FUN_0602b040` (`0x0602B040`) in the emulator. `arm` switches to the interpreter core with history on and sets the code breakpoint; `catch` waits for the stop and prints the real `param_1` (src, R4) and `param_2` (dst, R5) plus a hexdump of each. The function has **no static callers and no pointer to it** in `GAME1.ram`, so these parameters cannot be inferred from the callee — the hit has to be provoked by a module load, which means **a room/module transition has to be triggered in the emulator first**. It saves the captured `src`/`dst` to `assets/SATURN_RAM_DUMP/captures/`, because the emulator overwrites those buffers on the next room change, save load, or restart. **Always re-run `arm` after an emulator restart**: the core silently reverts to the dynamic recompiler, which ignores breakpoints and leaves junk `0x00000000` entries behind.
 - `saturn_lz77.py` — a **verified** decoder for `FUN_0602b040`, the general-purpose LZ77 the engine calls for assets. LSB-first bit stream, first byte is the bit buffer; a set bit is a literal copied from the source; clear bit selects the form (short = 2 length bits + 1 offset byte, long = a 2-byte **little-endian** token with the length field taken from the *first* byte, `0` ends the stream); offsets are **backward** (`| 0xFFFFFF00` → −256…−1, `| 0xFFFFE000` → −8192…−1) relative to the *current* output pointer. Verified live: 256 KB → exactly 76,800 bytes. The two mask constants are **per-module** — read them only with the matching module resident, or you will decode a different module's data. Six traps that each cost real time are written up in `docs/SATURN_VERSION_ANALYSIS.md` §4c; the one that bites hardest is that `BT` tests the `SHLR` **carry** (the bit *before* the shift).
 - `saturn_rdt_lzscan.py` — decodes a `.RDT` from **every** byte offset and reports clean terminations on a zero token. Its old "0 of 266,320, not this codec" verdict was **wrong**: a 128 KB output cap discarded the real hit at offset 0 (decoded rooms are 175-616 KB); the cap is now 1 MB.
-- `saturn_wardrobe_rdt.py` — the Saturn wardrobe (rooms 11C / 61C) as an RDT patch: the Saturn offers its two outfits from GAME5 code (handler 9 → `0x060490B8`, post-action 4 → `0x0605CA84`), the port from the room script. `patch IN OUT` rewrites a decoded room (area 5's event 0 → 3, new events 0 and 3, the Saturn's texts as room messages 3-5, tables inserted at the VAB body with every later offset moved); `check` compares the migrated `assets/SATURN` rooms with it (`check --jpn`: `assets/SATURN_JPN` against the Japanese disc, whose questions are its own, GAME5 `0x0609EAB7..`). The migrator's `core/SaturnWardrobe.cpp` is byte-identical (`re1am_selftest satwardrobe IN OUT [jpn]`).
 - `saturn_room.py` — **the Saturn room decoder.** `rdt FILE [OUT]` decodes one room; `verify` decodes all 363 and compares them with the PS1 disc image in place (348 byte-identical, 15 `STAGE8` new); `bss FILE OUTDIR` renders every background to PNG. The Saturn `.RDT` **is** the PS1 `.RDT`, LZ77-packed with the `saturn_lz77.py` codec from byte 0; the `.BSS` is a new container (BE offset table, 512-B RGB555 palettes, LZ77 320×240 8 bpp images in 8×8 VDP2 cells). See `docs/SATURN_VERSION_ANALYSIS.md` §4.0.
 - `saturn_sh2.py` — SH-2 disassembler for the modules (`MODULE START [END]`, `--count N`, `--xref ADDR [--value]`, `--coherent BYTES`, `--selftest`). Every group is decoded by the bit pattern in the Hitachi SH-1/SH-2 programming manual; PC-relative loads print the slot **and the value in it**. `--xref ADDR` finds the loads of a literal slot, `--xref ADDR --value` the loads whose value is ADDR (how you get from "this global" to the code that touches it). **The first version of this tool was wrong** (it printed `JSR @Rn` as a store, mis-keyed groups 2/3/4 and `C8`/`C9`, and got the branch displacements wrong), and its claims that Ghidra's SLEIGH mis-renders stores and `MULS.W` were retracted with it. The old §4d/§4f readings it produced have been replaced; §4c's Ghidra listing was re-checked and is correct. Ghidra's SLEIGH is fine for these modules.
 - `saturn_find_literals.py` — find a big-endian 32-bit literal in a module (`MODULE ADDR... --all`), which is how a data address is located in the PC-relative literal pools. `saturn_dump_table.py` then prints the table at a RAM address as records (`--stride N`, `--u16`) — counting hex by hand is how a 16-entry table read as 24.
 
 **Asset and file inspection**
 - `dump_tim.py` — parse a PSX TIM and write a viewable PPM.
-- `gen_hd_pack_table.py` — pair the backgrounds and masks of the Classic REbirth HD packs with the game's own `Stage*/RC*.pak` / `Objspr/*.pak` by picture (mutual closest match under a threshold) and emit the migrator's `core/HdPackTable.inc`; it also pairs the packs' per-palette model skins with `Enemy/*.EMD` (Classic REbirth's CRC first, then by picture over the half each palette is drawn from), which the importer joins into the named `HD/<TREE>/Enemy/EMxxxx.webp`; the `Data/` textures the game names after their file (and the projector slides, `Data/SLIDE/<NN>`, and the USA file reader's pages, `Item_m2/FILEM_N0/<NN>`: their English pages are in the MulderLoad pack under Classic REbirth's own names); the pairs the user identified in game (`USER_*_PAIRS`, row kind `Named` for a `RoomModels` CRC or an upload hash); with `--jpn <JPN tree>`, the files only the Japanese tree has (the file reader's `Item_m2/FILEI*` backdrops); and, with `--dc <DC overlay folder>`, the Seamless HD Project's `bio1dc` set against the DC overlay (backgrounds, and the masks kept in the arrange room files as `ROOMxxxx_MASK<cam>`). Needs an ORIGINAL (not WebP-migrated) USA tree, the pack folders, numpy and ffmpeg.
-- `gen_title_font.py` — cut the title-option typeface (A-Z; nine letters hand-drawn) out of the DC `BT367OAB.TIM` into a BMFont atlas and the migrator's `TitleFontGlyphs.inc`. The migrator's PC tab writes it into the base tree as `<USA|JPN>/Data/TITLEFNT.BIN`; `src/game/TitleMenuFont.cpp` turns it into the title menu's text strips for every mode (NEW GAME / LOAD GAME / EXTRA > BATTLE GAME / BACK / OPTIONS).
-- `gen_hd_fonts.py` — the HD fonts, both Omnibus-Type under SIL OFL 1.1 and unmodified in `tools/asset_migrator/fonts/`: Archivo Black (`HD/<USA|JPN>/Data/TITLEFNT.TTF`: the title menu, PRESS START, the DC's STANDARD/TRAINING/ADVANCED) and Archivo Narrow SemiBold (`HD/USA/Data/FONTUS.TTF`, `HD/JPN/Data/FONT.TTF`: the 8x8 font and the title's copyright); and, as subsets it makes with `--subset`, Libertinus Serif SemiBold (`FONTUS_14.TTF`) and M PLUS 2 SemiBold (`FONT_14.TTF`, instanced from the variable font) for the 8x14 game text, drawn with the sheet's outline colour. Checked (TrueType, not variable, the characters each needs, licence in its name table) and embedded as the migrator's `core/HdFontTitle.inc` / `core/HdFontText.inc` (`core/HdFonts.h` writes them). The game draws them through `src/game/HdText.h` (vendored `src/third_party/stb_truetype.h`); docs/HD_TEXTURES.md "HD fonts". `--check` exits 1 when an `.inc` is stale.
-- `gen_title_font_outlines.py` — the same 26 letters as hand-drawn vector outlines on the bitmap's grid, checked against it pixel by pixel, written as `assets/fonts/title_font.ttf` / `.svg`. No longer part of a migration (they were `TITLEFNT.VEC`); the `.ttf` can be copied over `TITLEFNT.TTF` to put them on the HD menu instead of Archivo Black. Re-run it after any glyph change in `gen_title_font.py`.
 - `dump_ivm.py` — parse an `.IVM` item view (TIM + TMD), render its texture page to a PNG and print both headers.
 - `dump_item_pix.py` — render rows of an item sprite sheet (`ITEM_ALL.PIX` / `Item_all_dc.pix`) through `STATUS.TIM`'s palette as a PNG grid.
 - `dump_esp_sprite.py` — decode a sprite region of an effspr TIM (pixels + CLUT, with the STP bit).
@@ -187,11 +192,10 @@ of guessed. Run them from the repo root.
 - `dump_emd.py` — report an `.EMD`'s shape and, with `--vs`, prove the Saturn relationship (16-byte big-endian index, then the PS1 OG file's first `0x800` bytes byte-for-byte, then the Saturn-only mesh). The EMD texture block is Capcom's own layout and is not decoded.
 - `saturn_ranking_logo.py` — the Japanese Saturn's rotating "BIO HAZARD" results logo: an SGL model (9 XPDATA parts, 406 polygons) inside `RANKING.PRG` of **both** discs, drawn only by the Japanese module (`0x0602D2E4`; the USA copy `0x0602D33C` has no caller). `info [PRG]`, `png OUT [FRAME] [PRG]` renders a frame with the port's transform, sort and shading. Details in `SATURN_VERSION_ANALYSIS.md` §6b.
 - `saturn_mbn.py` — decode the `A_*.DAT` room props (the two Tyrant capsules, the extra plants, the kitchen machine): `info` (container, parts, textures, palette, and a check that the sibling `A_*T.DAT` is exactly as large as the textures need), `obj OUTDIR`, `png OUT` (textured preview). The format is the `.EMD`'s SGL mesh **uncompressed** with no PS1 section, so the field layout is `saturn_emd.py`'s; the pixels are in the sibling `A_*T.DAT` and the palette is the mesh file's 32-byte tail. Layout in `SATURN_VERSION_ANALYSIS.md` §4g.
-- `saturn_bss_to_pak.py` — Saturn room background (`.BSS`: 8 bpp + a per-camera RGB555 palette) → PC `.pak` (LZW → 16 bpp TIM), reusing `bss_to_pak.py`'s writer. `--tyrant-room` writes `assets/SATURN/Stage5/RC5130..5137.pak`; `--verify` decodes every Saturn camera frame and the PC pak for the same room **and camera** (through `pak_view`'s LZW) and reports the frames whose luma differs by more than 16 on >5 % of pixels — 115 of 655, plus 8 angles the PC has no pak for, which is how the Saturn's re-draw of the lab Tyrant room was found. Compare at **full resolution** against the same room+camera: the Saturn's palettes run a step dimmer and many rooms reuse another's art, so block means and stage-wide nearest matches both answer wrongly. Traps in `SATURN_VERSION_ANALYSIS.md` §4h.
 
 **Sega Saturn (Resident Evil, USA)**
 - `saturn_iso.py` — read the Saturn track-1 image (`MODE1/2352`, or a cooked 2048-byte `.iso`: the layout is detected) as an ISO9660 filesystem; `--jpn` selects the Japanese "Bio Hazard" image (`assets/Bio Hazard (J)(Saturn)/`, extracted to `assets/SATURN_JPN_ISO_CONTENT/`), `--track PATH` any other: `info` / `list` / `tree` / `info <path>` / `cat <path>` / `extract <dir> [--filter SUB]`. Extracts the disc to `assets/SATURN_ISO_CONTENT/`. **That extracted copy is incomplete: 101 files are shorter than the ISO directory says** (`SND/SDDRVS.PCK` 4,096 of 28,064 B, `ROOM*PCM.PCK`, `MOVIE.CPK`, the `CHR`/`JIL` banks, most `PCM*.PCK`); re-extract before trusting a size. `--filter` is a substring (`SND`, not `/SND/`).
-- `saturn_snd.py` — the Saturn music packs: `pack` (CD_PACK segments), `ton` (voices, layers), `seq FILE [SONG]` (events), `scan DIR` (every pack). The format is Sega's sound driver Ver-2.10 (`SND/SDDRVS.PCK`, 68000; Ghidra `/AudioResearch/SDDRVS.PCK.0`) and is read out of the driver, which differs from VGMTrans's reading in three places — above all, **an event's step is the wait before it**. The renderer is `tools/asset_migrator/src/core/SaturnSound.cpp` (`re1am_selftest satsong` / `satkeys`); see `docs/SATURN_VERSION_ANALYSIS.md` §6a.
+- `saturn_snd.py` — the Saturn music packs: `pack` (CD_PACK segments), `ton` (voices, layers), `seq FILE [SONG]` (events), `scan DIR` (every pack). The format is Sega's sound driver Ver-2.10 (`SND/SDDRVS.PCK`, 68000; Ghidra `/AudioResearch/SDDRVS.PCK.0`) and is read out of the driver, which differs from VGMTrans's reading in three places — above all, **an event's step is the wait before it**. The renderer is the launcher's `src/core/SaturnSound.cpp` (`relauncher_cli satsong` / `satkeys`); see `docs/SATURN_VERSION_ANALYSIS.md` §6a.
 - `saturn_prg.py` — the disc's twelve SH-2 modules: `list` (all twelve, with their code entry offset and the data files each names) and `info <name>`. They are **big-endian SH-2 with no standard Saturn exe header** — import them as they are with `SuperH:BE:32:SH-2`. Do **not** use `SuperH4:LE:32:default` (the SH-4's FPU opcodes sit where an SH-2 has its data-movement ops, so everything decodes as float and analysis finds nothing) and do **not** byte-swap.
 - `docs/SATURN_VERSION_ANALYSIS.md` — what is on the Saturn disc and how it differs from the PS1 OG disc; `docs/SATURN_PORT.md` — the port plan. The Saturn `.RDT` is the PS1 file LZ77-packed: decode it with `saturn_room.py rdt` and the `mine_room_scd.py` / `dump_init_scd.py` / `evt_disasm.py` / `dump_room_masks.py` family reads it as it is.
 
@@ -206,16 +210,36 @@ of guessed. Run them from the repo root.
 
 **Linux** — `package_linux.sh` and `elf_needed.py`; both are described in the Linux port section above.
 
-**Asset migration** — `tools/asset_migrator/` is a standalone Qt 6 GUI for the
-player-facing asset import: a PC tab (a USA/JPN tree from a folder or a disc
-image, optional AVI→MP4) and a Director's Cut tab (a PS1 image only, so the
-`.STR` CD-XA audio survives; builds the `DC/` overlay, `.BSS`→`.pak`
-backgrounds and `.STR`→`.mp4`) and a Sega Saturn tab (builds `SATURN/`: the Tick / Zombie Wesker models converted to PC EMDs and the 15 decoded Battle Game arenas; optionally `MOVIE.CPK`'s 28 FILM movies -> `SATURN/Movie/*.mp4`, `re1am_selftest satcpk` lists them). A window-wide **Room backgrounds** option leaves every tab's `Stage*/RC*.pak`
-as `.pak`, or converts them to lossless / lossy WebP once the migration is done
-(`core/BackgroundWebp.cpp`: ffmpeg's `libwebp` encodes, the game's own decoder
-reads each file back; `re1am_selftest bgwebp <tree>` runs the pass alone). An **HD Pack** tab imports one `hires` folder of the Classic REbirth packs (Seamless HD Project, RE-ENHANCE) at a time - *Pack is for* Original game (`hires`) or Director's Cut (SHDP `bio1dc\hires`, into `HD/DC/`) - under the port's names: backgrounds and masks through a picture-matched table (`core/HdPackTable.inc`, regenerate with `tools/gen_hd_pack_table.py`), character/enemy skins through the same table into `HD/<TREE>/Enemy/<EMD>.webp` (the two palette pictures joined), everything else by matching the pack against the game's own dump (`HD/dump`, `[Textures] DumpTextures=1`); the packs' own CRC names are mostly not reproducible, see `docs/HD_TEXTURES.md`. It replaces the old `scripts/build_dc_assets.py`
-and is **not** part of the game build. Its core is Qt-free C++17, so
-`re1am_selftest.exe` runs it headlessly; see `tools/asset_migrator/README.md`.
+**Asset import** — a separate project, the **Resident Evil Decomp Launcher**
+(`../resident-evil-decomp-launcher`, normally beside this repository). It
+installs the game, imports every release's assets and edits the settings; the
+importers are its `src/core` (Qt-free C++17), scripted with `relauncher_cli`.
+Nothing that imports, converts or generates data for an import belongs in this
+repository.
+- **When the game starts reading a file from a new place or in a new format, the
+  launcher has to write it there**, and its `Game::buildCompatible()` decides
+  which builds are new enough.
+- Its `src/shared` holds copies of `LocaleTextCodec`, `PrintText.h`,
+  `JpnFontTable.h`, `HdTextureHash.h` and `simplewebp.h`: after changing one
+  here, run its `tools/sync_shared.py --write`.
+- Full-screen `.pix` / 16 bpp `.tim` files may be stored as `.webp` of the same
+  name (`LoadScreenWebp`, `FileLoader.cpp`).
+- `verify_saturn_battle.py`, `verify_saturn_models.py` and
+  `verify_saturn_tick.py` read the importers' sources through
+  `tools/launcher_repo.py` (`RE1_LAUNCHER_DIR` overrides the location).
+
+The launcher's `tools/` has the scripts behind the importers. They read this
+repository's source tables, `assets/` and decoders (`pak_view.py`,
+`saturn_room.py`, ...) through its `tools/game_repo.py` (`RE1_GAME_DIR`
+overrides), so **renaming a decoder or a table here can break them**:
+- `gen_ps1_audio_manifest.py` (reads `SoundTables.cpp`, `SoundApi.cpp`,
+  `SoundSystem.cpp`), `gen_ps1_manifest.py`, `gen_saturn_bgm_table.py` (reads
+  `g_BgmNameTable`; `--check` after touching it), `gen_hd_pack_table.py`,
+  `gen_title_font.py`, `gen_title_font_outlines.py`, `gen_hd_fonts.py`,
+  `gen_font8u.py` — generate the tables in its `src/core`.
+- `bss_to_pak.py`, `saturn_bss_to_pak.py`, `str_to_video.py` (with `mdec.py`),
+  `saturn_wardrobe_rdt.py` — the Python references of its C++ converters, for
+  single conversions and for checking them (`--verify` / `check`).
 
 `test_str_jp.cpp` is **generated** by `gen_jpn_text.py` — do not edit it by hand.
 
