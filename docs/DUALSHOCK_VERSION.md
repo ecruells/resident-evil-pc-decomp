@@ -65,7 +65,9 @@ Capcom logo, when `<tree>/Data/GWARNIN1.TIM` exists.
 (`src/system/AssetPath.cpp`, `SetAssetDualShock`) take `Sound/DUALSHOCK/<file>`
 and `Movie/DUALSHOCK/<file>` ahead of the overlay and the tree's own file. A
 missing file resolves as before. A DS movie also outranks an HD-pack movie,
-which has the original score. The music switch takes effect from the next room;
+which has the original score. The music switch takes effect at once:
+`bgm_reload_soundtrack` (`SoundSystem.cpp`) reloads the loaded BGM channels whose
+file changed and restarts the ones that were playing;
 the 44.1 kHz mix (from `Sound/DUALSHOCK/AUDIO.TXT`) from the next start.
 
 ### Audio options

@@ -1342,6 +1342,7 @@ static void page_audio(unsigned int nav)
                 g_iSoundtrack = (g_iSoundtrack + dir) % SOUNDTRACK_COUNT;
             } while (!soundtrack_available(g_iSoundtrack));
             audio_apply();
+            bgm_reload_soundtrack();     // the music playing now, not the next room's
             opt_sfx(SFX_TITLE_TYPE01);
         }
         break;
