@@ -17,5 +17,5 @@
 #pragma once
 
 // x-release-please-start-version
-#define GAME_VERSION_STRING "1.4.3"
+#define GAME_VERSION_STRING "1.5.0"
 // x-release-please-end
