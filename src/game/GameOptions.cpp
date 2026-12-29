@@ -116,11 +116,16 @@ static int    s_rowCount = 0;
 
 // --- DISPLAY ---------------------------------------------------------------
 struct OptRes { int w, h; };
+// ConfigFile.cpp clamps the size to 3840x2160, so nothing larger belongs here.
+// The launcher offers the same list (Game::resolutions, src/app/Game.cpp).
 static const OptRes kResolutions[] = {
     {  640,  480 }, {  800,  600 }, {  960,  720 }, { 1024,  768 },
-    { 1280,  720 }, { 1280,  960 }, { 1366,  768 }, { 1440, 1080 },
-    { 1600,  900 }, { 1600, 1200 }, { 1920, 1080 }, { 1920, 1440 },
-    { 2560, 1440 }, { 2880, 2160 }, { 3840, 2160 },
+    { 1152,  864 }, { 1280,  720 }, { 1280,  800 }, { 1280,  960 },
+    { 1366,  768 }, { 1400, 1050 }, { 1440, 1080 }, { 1600,  900 },
+    { 1600, 1200 }, { 1680, 1050 }, { 1920, 1080 }, { 1920, 1200 },
+    { 1920, 1440 }, { 2048, 1536 }, { 2560, 1080 }, { 2560, 1440 },
+    { 2560, 1600 }, { 2560, 1920 }, { 2880, 2160 }, { 3200, 1800 },
+    { 3440, 1440 }, { 3840, 1600 }, { 3840, 2160 },
 };
 #define RES_TABLE_COUNT ((int)(sizeof(kResolutions) / sizeof(kResolutions[0])))
 static OptRes s_res[RES_TABLE_COUNT + 1];

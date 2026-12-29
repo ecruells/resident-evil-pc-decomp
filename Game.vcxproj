@@ -80,6 +80,11 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>d3d11.lib;dxgi.lib;xinput.lib;winmm.lib;dxguid.lib;imm32.lib;xaudio2.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
+    <!-- Without it Windows reports a scaled desktop size and stretches the
+         picture: a 4K monitor at 150% looks like 2560x1440 to the game. -->
+    <Manifest>
+      <EnableDpiAwareness>PerMonitorHighDPIAware</EnableDpiAwareness>
+    </Manifest>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <ClCompile Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
@@ -101,6 +106,11 @@
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalDependencies>d3d11.lib;dxgi.lib;xinput.lib;winmm.lib;dxguid.lib;imm32.lib;xaudio2.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
+    <!-- Without it Windows reports a scaled desktop size and stretches the
+         picture: a 4K monitor at 150% looks like 2560x1440 to the game. -->
+    <Manifest>
+      <EnableDpiAwareness>PerMonitorHighDPIAware</EnableDpiAwareness>
+    </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\platform\win32\main.cpp" />
