@@ -2327,7 +2327,7 @@ footstep timing was not re-derived from the tables.
 **The Saturn re-drew that room's backgrounds.** The Saturn `.BSS` is 320×240
 **8 bpp** with a per-camera 256-entry RGB555 palette; the PC's background pak is
 one 16 bpp TIM inside the game's own LZW (`docs/PSX_BSS_AND_PC_PAK.md`).
-`tools/saturn_bss_to_pak.py --verify` decodes all 655 Saturn camera frames and
+The launcher's `tools/saturn_bss_to_pak.py --verify` decodes all 655 Saturn camera frames and
 diffs each against the PC pak for the **same room and camera**, through
 `unpack_pakfile_`'s format:
 
@@ -2366,7 +2366,7 @@ the tall tank vats are **empty** on the Saturn and **translucent green** on the
 PC, with the small floor tanks unlit on both. That is the Saturn working around
 its own lack of translucent drawing, the same reason the rest of the release
 looks flatter. So `ROOM5130` needs the Saturn's own art in Saturn mode
-(`assets/SATURN/Stage5/RC5130..5137.pak`, written by the asset migrator); the
+(`assets/SATURN/Stage5/RC5130..5137.pak`, written by the Decomp Launcher); the
 other 107 differing frames are other rooms' re-dresses and are not ported.
 
 **The Saturn's room is not the PC's room, even though the script is nearly the
@@ -2601,23 +2601,23 @@ sound bank: `IP00`–`IP92` and `IV00`–`IV75`, `OB01`–`OB99`, plus
   162-172 s. The Japanese prologue has its subtitles drawn into the video; there
   is no `JIMAKU*.RGB` or `STAFF*.STF` on either disc. Which movie `MOVIE.PRG`
   plays for Jill was not read from the code - the split is the evidence.
-  Migrated by the Saturn tab's FMV option (`core/SaturnMovie.cpp`).
+  The old asset migrator converted them; the launcher does not import them.
 
 > **The extracted copy in `assets/SATURN_ISO_CONTENT` is incomplete.** 101 of its files
 > are shorter than the ISO directory says - `SND/SDDRVS.PCK` is 4,096 B of
 > 28,064, `ROOM1PCM.PCK` 159,744 of 26,595,328, the `CHR`/`JIL` banks, most
 > `PCM*.PCK`, `DATA/FONT.*`, `MOVIE.CPK`. The music packs are whole. Extract a
 > fresh copy (`python tools/saturn_iso.py extract DIR --filter SND`) before
-> trusting any size; the migrator reads the disc image and is not affected.
+> trusting any size; the launcher reads the disc image and is not affected.
 
 ---
 
 ## 6a. Music: the sound driver, its formats, and the renderer
 
-**Status: decoded and rendered.** `tools/asset_migrator/src/core/SaturnSound.cpp`
- renders any song of any music pack to 44.1 kHz stereo; the Saturn tab of the
- migrator writes the Battle Game's four tracks into `SATURN/Sound`
-(`core/SaturnMusic.cpp`); `re1am_selftest satsong` / `satkeys` and
+**Status: decoded and rendered.** The launcher's `src/core/SaturnSound.cpp`
+ renders any song of any music pack to 44.1 kHz stereo, and
+ the launcher writes the Battle Game's four tracks into `SATURN/Sound`
+(`core/SaturnMusic.cpp`); `relauncher_cli satsong` / `satkeys` and
 `tools/saturn_snd.py` are the instruments. All 97 songs of the 57 music packs
 render (`satsong <pack> all`); the notes some drop are keys outside every layer
 of their voice, which the driver drops too.
@@ -2753,7 +2753,7 @@ sound; music does not use it.)
 - **Against the running game.** With BGM34/34B resident in Yaba Sanshiro, the
   SCSP slot registers were read back (`memory_read 0x25B00000`) and compared
   with every key-on image the renderer produces for BGM34
-  (`re1am_selftest satkeys`): slots 0-5 match in **all twelve** register
+  (`relauncher_cli satkeys`): slots 0-5 match in **all twelve** register
   words - SA, loop, EG, TL, pitch, LFO, sends, pan and the `BF`/`AF` effect
   returns; slots 8-31 match in every word including pitch, and differ only in
   TL, all at the same `0x9C` (the whole song faded, which rewrites every
@@ -2783,7 +2783,7 @@ loads `BGM34B.CDP` and its channel 2 (state `0x20`) is the Tyrant battle. At
 the end of the run (`0x06088BDE`) the Tyrant theme stops, `BATTLE.CDP` is
 loaded again and **song 1** - a 14.4 s one-shot fanfare - starts. BATTLE song 0
   is the 25.3 s arena loop. `RANKING.PRG` loads `NAME.CDP` (one looping song,
-  the ranking / name entry). The migrator writes them as `Bgm_58` (battle mode bgm),
+  the ranking / name entry). The launcher writes them as `Bgm_58` (battle mode bgm),
   `Bgm_59` (battle mode finished), `Bgm_24` (Tyrant Battle) and `Bgm_5a` (Battle game ranking bgm); the port's tables and
   names are checked by `tools/verify_saturn_battle.py`.
 
@@ -2802,23 +2802,23 @@ sector layout is detected from where the PVD's `CD001` sits) and
 `DATA/FILEM_*.PIX`, and adds `/BU_DATA.PCK`. 980 shared files are identical;
 333 differ, of which 267 are room `.RDT`s (the text). `ENEMY/*` (every EMD,
 `OB80.DAT`), `BATTLE.BIN`, `STAGE5/ROOM513.BSS`, the arenas and the `SND/` packs
-the migrator reads (bar `TITLE.PCK`) are byte-identical.
+the launcher reads (bar `TITLE.PCK`) are byte-identical.
 
 **Text encoding = the PC Biohazard.exe one.** The JPN rooms' messages decode
 cleanly through `tools/jpn_font_table.py` (`data\FONT.TIM` glyph map) — the
 wardrobe, the opening cutscene room, everything sampled. So a JPN Saturn room is
-correct only against the JPN tree; the migrator writes this disc to
-**`SATURN_JPN`**, which the game reads instead of `SATURN` when
-`[Assets] Version=JPN` (`src/system/AssetPath.cpp` `ComposeModeRoot`).
+correct only against the Japanese font. The launcher keeps every region in the
+one `SATURN/` overlay and puts this disc's text and labels into the `ja_jp`
+locale (docs/LOCALIZATION.md).
 
 **GAME5 texts.** The wardrobe questions sit at `0x0609EAB7` / `0x0609EAE2` /
 `0x0609EB0D` (pointers `0x0609EC80..88`, USA `0x0609E8BC..` / `0x0609EAC0..`),
 same order and meaning: とてもカッコイイコスチュームがある / みたことのある… (the
 "back to the default" one) / サイズのピッタリなものがある, each followed by
 コスチュームチェンジしますか? and the tail `02 08 02 0A 04 01 00` (one line
-break more than the USA's `08 02 0A 04 01 00`). The migrator tells the discs
+break more than the USA's `08 02 0A 04 01 00`). The launcher tells the discs
 apart by these bytes (`saturnRegionFromGame5`) and the wardrobe patch writes the
-matching set (`core/SaturnWardrobe.cpp`, reference `saturn_wardrobe_rdt.py`).
+matching set (`core/SaturnWardrobe.cpp`, reference `tools/saturn_wardrobe_rdt.py`, both the launcher's).
 The **Battle Game opening message** (`0x0609EB37`, pointer `0x0609EC8C`) is
 still the **English** sentence, re-encoded for the JPN font (`.` = `F8 1C`, one
 pad space fewer); the port's `global_messages_jpn[63]` (generated by

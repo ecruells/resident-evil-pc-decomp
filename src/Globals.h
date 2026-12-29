@@ -483,10 +483,11 @@ extern bool          g_bSkipUnskippableFmv;    // [Game] SkipUnskippableFmv
 
 // Port-added: the Director's Cut - Dual Shock Ver. (SLUS_007.47) features and
 // the audio settings its options screen has. All of them work in every mode;
-// the Dual Shock assets themselves come from the asset migrator's DC tab
+// the Dual Shock assets themselves come from the Decomp Launcher's import
 // (docs/DUALSHOCK_VERSION.md).
-//   [Sound] DualShockMusic  - play <tree>/Sound/DUALSHOCK/<file> in place of
-//                             Sound/<file> (the Dual Shock soundtrack)
+//   [Sound] Soundtrack      - ORIGINAL, DUALSHOCK or SATURN: play
+//                             <tree>/Sound/alt/<name>/<file> in place of
+//                             Sound/<file> (SOUNDTRACK_*)
 //   [Sound] DualShockMovies - play <tree>/Movie/DUALSHOCK/<name>.mp4 in place of
 //                             the movie (the re-scored FMVs)
 //   [Sound] Mono            - mix every sound down to mono (the PS1 MONAURAL)
@@ -494,7 +495,9 @@ extern bool          g_bSkipUnskippableFmv;    // [Game] SkipUnskippableFmv
 //   [Input] AnalogStick     - PAD_ANALOG_* (how the left stick moves the player)
 //   [Input] Vibration       - rumble on a pad that has motors
 #include "marni/PadAnalog.h"
-extern bool          g_bDualShockMusic;
+enum { SOUNDTRACK_ORIGINAL, SOUNDTRACK_DUALSHOCK, SOUNDTRACK_SATURN, SOUNDTRACK_COUNT };
+extern const char* const g_soundtrackNames[SOUNDTRACK_COUNT];   // folder and config names
+extern int           g_iSoundtrack;
 extern bool          g_bDualShockMovies;
 extern bool          g_bAudioMono;
 extern int           g_iBgmVolume;
@@ -593,14 +596,14 @@ extern int           g_DcDifficulty;           // DC_DIFFICULTY_*
 // gate - the Japanese rules, like the JPN PC release
 // (docs/WESTERN_DIFFICULTY.md, tools/verify_western_difficulty.py).
 extern bool          g_bWesternDifficultyOption;   // [Game] WesternDifficulty
-extern "C" int       GetAssetVersion(void);        // system/AssetPath.h
+extern "C" int       Locale_IsJapanese(void);      // system/Locale.h
 static inline bool western_difficulty(void)
 {
     if (g_bDcMode) {
         return g_bWesternDifficultyOption && g_DcDifficulty != DC_DIFFICULTY_TRAINING;
     }
     return g_bWesternDifficultyOption
-        || (g_bSaturnMode && GetAssetVersion() == 0);
+        || (g_bSaturnMode && !Locale_IsJapanese());
 }
 
 // Port-added. Whether Jill has to use ink ribbons like Chris. The PC release's
@@ -1816,12 +1819,22 @@ extern DWORD        g_effectAnimData[425];              // 0x00bf0b1c - per-type
 // `first` like the originals', but the multi-page TIM behind it runs 160-193 KB.
 // The guard is sized for 256 KB of spill so the largest of them (228,740 B, i.e.
 // ~120 KB past the pair) cannot reach whatever the linker put next.
+//
+// Outfits (game/Outfits.h) can have more polygons than any original model. What
+// must survive the load is everything up to the texture, plus the joints written
+// over the texture's start, and `second` is overwritten right after it - so the
+// port makes `first` larger than the original's 52224 bytes. Nothing addresses
+// `second` through `first`.
+#define PLAYER_MODEL_BUFFER    0x40000
+#define PLAYER_MODEL_MAX_FILE  0x80000   // first + second + spillGuard hold it
+#define PLAYER_MODEL_JOINTS    15        // what every player model has
+#define PLAYER_MODEL_ANIMS     35
 struct EntityModelStorage {
-    BYTE first[52224];    // 0x00bf11c0
+    BYTE first[PLAYER_MODEL_BUFFER];    // 0x00bf11c0
     BYTE second[56320];   // 0x00bfddc0
     BYTE spillGuard[262144]; // not part of the original layout - see above
 };
-extern BYTE (&g_entityModelBuffer)[52224];
+extern BYTE (&g_entityModelBuffer)[PLAYER_MODEL_BUFFER];
 extern BYTE (&g_entityModelBuffer2)[56320];
 
 // 0x00c0b9c0
@@ -1894,7 +1907,13 @@ void characterSelectionScreen(void);
 
 // --- Print text / primitives ---
 void PrintText8x8(short x, short y, unsigned char color, char shadow);
+// Port-added: the same look over UTF-8 from the 8x8 Unicode font (game/Font8U.h).
+void PrintText8x8U(short x, short y, unsigned char color, char shadow, const char* utf8);
 void PrintText8x14(short x, short y, unsigned char color, char flags);
+// Port-added: PrintText8x14's look (colour byte, shadow flag) over glyph bytes
+// in PrintFormattedText's encoding, for locale text (LocaleText.h).
+void PrintText8x14Glyphs(short x, short y, unsigned char color, char flags,
+                         const unsigned char* data);
 void PrintTextFormatted(short x, short y, unsigned char color, const unsigned char* data);
 void PrintFormattedText(short x, short y, unsigned char color, const unsigned char* data);
 void draw_rect(RectDrawDesc* rect, int blend, int flags);

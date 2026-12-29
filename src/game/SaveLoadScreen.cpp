@@ -19,6 +19,8 @@
 #include <cstring>
 #include <ctime>
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
+#include "LocaleText.h"
 
 extern void logos_state(void);
 extern void title_state(void);
@@ -218,7 +220,7 @@ static constexpr auto s_pftOnHardDrive =        // DAT_004d4148
 //
 //   * FONT.TIM's game-text glyph is 14px wide, not 8, so every X in the screen
 //     is a different multiple of the glyph cell (see PrintFormattedText in
-//     PrintText.cpp, which already switches its advance on GetAssetVersion).
+//     PrintText.cpp, which already switches its advance on Locale_IsJapanese).
 //   * A Japanese slot line is 15 glyph cells instead of the USA's 28, laid out
 //     name(3) '/' count(2) '/' location(8) rather than name(5) '\\' count(2)
 //     '\\' location(19).
@@ -345,16 +347,24 @@ static constexpr auto s_jpnErrLine2 =               // 0x004b1040, 34 blanks
 // versions differ in data, not in control flow, and a behavioural fix made to
 // the screen cannot land on only one of them.
 // ============================================================================
+// The tables are copied in rather than pointed at, so the locale pass
+// (GetSaveScreenLayout) can replace single entries. The exit and header
+// suffixes and the header X are per mode for the same reason: a translated
+// "DO NOT SAVE" is one whole line with no suffix over it, and a translated
+// header is centred on its own width.
+#define SAVE_LOC_NAME_COUNT  7
 typedef struct SaveScreenLayout
 {
-    const unsigned char* const* charNames;    // [characterId & 3]
-    const unsigned char* const* locNames;     // [GetSaveLocationIndex(...)]
-    const unsigned char* const* exitNames;    // [mode]
-    const unsigned char* const* headerNames;  // [mode]
+    const unsigned char* charNames[2];                   // [characterId & 3]
+    const unsigned char* locNames[SAVE_LOC_NAME_COUNT];  // [GetSaveLocationIndex(...)]
+    const unsigned char* exitNames[2];                   // [mode]
+    const unsigned char* headerNames[2];                 // [mode]
     const unsigned char* filledSlot;
     const unsigned char* emptySlot;
     const unsigned char* exitSuffix;          // overlays the exit verb
     const unsigned char* headerSuffix;        // "     GAME"
+    const unsigned char* exitSuffixes[2];     // [mode]: exitSuffix, or empty
+    const unsigned char* headerSuffixes[2];   // [mode]: headerSuffix, or empty
     const unsigned char* overwritePrompt;
     const unsigned char* yesNo;
     const unsigned char* errLine1;
@@ -362,6 +372,7 @@ typedef struct SaveScreenLayout
     short countX;         // PrintText8x14 X for the two save-count digits
     short locX;           // location-name X
     short headerX;        // "SAVE GAME" / "LOAD GAME" X
+    short headerXs[2];    // [mode]: headerX, or the translated line's centre
     short cursorX;        // slot cursor X (one glyph cell left of the text)
     short confirmStride;  // YES -> NO cursor step, five glyph cells
     int   nameLen;        // bytes of character name the reveal string holds
@@ -377,14 +388,20 @@ typedef struct SaveScreenLayout
 #define SAVE_REVEAL_LOC_BASE(L)  ((L).nameLen + 8)
 #define SAVE_REVEAL_LEN(L)       (SAVE_REVEAL_LOC_BASE(L) + (L).locLen)
 
-static SaveScreenLayout GetSaveScreenLayout(void)
+static void CopyTable(const unsigned char** dst, const unsigned char* const* src, int n)
+{
+    for (int i = 0; i < n; i++) dst[i] = src[i];
+}
+
+// The release's own layout: the USA or the Japanese screen.
+static SaveScreenLayout GetBuiltinSaveScreenLayout(void)
 {
     SaveScreenLayout L;
 
-    if (GetAssetVersion() != 0) {
-        L.charNames       = s_jpnCharNameTable;
-        L.locNames        = s_jpnLocNameTable;
-        L.exitNames       = s_jpnExitTable;
+    if (Locale_IsJapanese()) {
+        CopyTable(L.charNames, s_jpnCharNameTable, 2);
+        CopyTable(L.locNames, s_jpnLocNameTable, SAVE_LOC_NAME_COUNT);
+        CopyTable(L.exitNames, s_jpnExitTable, 2);
         L.filledSlot      = s_jpnFilledSlot;
         L.emptySlot       = s_jpnEmptySlot;
         L.exitSuffix      = s_jpnExitSuffix;
@@ -400,9 +417,9 @@ static SaveScreenLayout GetSaveScreenLayout(void)
         L.nameLen         = kJpnNameCells * 2;
         L.locLen          = kJpnLocCells * 2 + 1;   // the slice takes the 0x01 too
     } else {
-        L.charNames       = s_pftCharNameTable;
-        L.locNames        = s_pftLocNameTable;
-        L.exitNames       = s_pftExitTable;
+        CopyTable(L.charNames, s_pftCharNameTable, 2);
+        CopyTable(L.locNames, s_pftLocNameTable, SAVE_LOC_NAME_COUNT);
+        CopyTable(L.exitNames, s_pftExitTable, 2);
         L.filledSlot      = s_pftFilledSlot;
         L.emptySlot       = s_pftEmptySlot;
         L.exitSuffix      = s_pftDoNot;
@@ -422,10 +439,104 @@ static SaveScreenLayout GetSaveScreenLayout(void)
     // Identical in both releases: the two fonts share their latin rows, so the
     // USA-encoded "SAVE"/"LOAD"/"     GAME" ARE the bytes at 0x004b0fe8 /
     // 0x004b0fe0 / 0x004b0fd0.
-    L.headerNames  = s_pftHeaderTable;
+    CopyTable(L.headerNames, s_pftHeaderTable, 2);
     L.headerSuffix = s_pftGame;
 
+    for (int m = 0; m < 2; m++) {
+        L.exitSuffixes[m]   = L.exitSuffix;
+        L.headerSuffixes[m] = L.headerSuffix;
+        L.headerXs[m]       = L.headerX;
+    }
     return L;
+}
+
+// ----------------------------------------------------------------------------
+// Port-added: the locale's globals/save.json (LocaleText.h) over the built-in
+// layout. The names and locations keep the release's cell counts (the reveal
+// slices them by byte offset); the column positions, the slot templates'
+// separators and the Yes/No cursor stride stay the release's, so a
+// translation has to fit them: "yes_no" puts its second answer
+// confirmStride / glyph width cells after the first, as " YES  NO " does.
+// ----------------------------------------------------------------------------
+static const char* const kSaveNameKeys[2] = { "name_chris", "name_jill" };
+static const char* const kSaveLocKeys[SAVE_LOC_NAME_COUNT] = {
+    "loc_mansion_room_1f", "loc_mansion_hall_1f", "loc_courtyard_room_b1",
+    "loc_guardhouse_1f", "loc_laboratory_b3", "loc_mansion_storeroom_1f",
+    "loc_courtyard_path_b1",
+};
+static const char* const kSaveExitKeys[2]   = { "exit_save", "exit_load" };
+static const char* const kSaveHeaderKeys[2] = { "header_save", "header_load" };
+static const unsigned char kSaveEmptyText[] = { 0x01, 0x00 };
+
+static const unsigned char* SaveLocaleText(const char* key, const unsigned char* builtin)
+{
+    const unsigned char* t = LocaleText_UiGlyphs("save", key);
+    return (t != NULL) ? t : builtin;
+}
+
+static int GlyphCellCount(const unsigned char* p)
+{
+    int n = 0;
+    for (; *p != 0x01; p++) {
+        if (*p == 0xFB) continue;
+        if (*p >= 0xF8 && *p <= 0xFA && p[1] != 0x01) p++;
+        n++;
+    }
+    return n;
+}
+
+static SaveScreenLayout GetSaveScreenLayout(void)
+{
+    SaveScreenLayout L = GetBuiltinSaveScreenLayout();
+    const int nameCells = L.nameLen / 2;
+    const int locCells  = (L.locLen - 1) / 2;
+    const int glyphW    = Locale_IsJapanese() ? 14 : 8;
+
+    for (int i = 0; i < 2; i++) {
+        const unsigned char* t = LocaleText_UiCells("save", kSaveNameKeys[i], nameCells);
+        if (t != NULL) L.charNames[i] = t;
+    }
+    for (int i = 0; i < SAVE_LOC_NAME_COUNT; i++) {
+        const unsigned char* t = LocaleText_UiCells("save", kSaveLocKeys[i], locCells);
+        if (t != NULL) L.locNames[i] = t;
+    }
+    for (int m = 0; m < 2; m++) {
+        const unsigned char* t = LocaleText_UiGlyphs("save", kSaveExitKeys[m]);
+        if (t != NULL) {
+            L.exitNames[m] = t;
+            L.exitSuffixes[m] = kSaveEmptyText;
+        }
+        t = LocaleText_UiGlyphs("save", kSaveHeaderKeys[m]);
+        if (t != NULL) {
+            L.headerNames[m] = t;
+            L.headerSuffixes[m] = kSaveEmptyText;
+            L.headerXs[m] = (short)((320 - GlyphCellCount(t) * glyphW) / 2);
+        }
+    }
+    L.emptySlot       = SaveLocaleText("empty_slot", L.emptySlot);
+    L.overwritePrompt = SaveLocaleText("overwrite", L.overwritePrompt);
+    L.yesNo           = SaveLocaleText("yes_no", L.yesNo);
+    L.errLine1        = SaveLocaleText("no_space_1", L.errLine1);
+    L.errLine2        = SaveLocaleText("no_space_2", L.errLine2);
+    return L;
+}
+
+// The release's strings for [Debug] ExportLocale, under the keys above. An
+// exit or header line is the verb and its suffix merged into one line.
+void SaveScreen_ExportText(LocaleUiSink& sink)
+{
+    const SaveScreenLayout L = GetBuiltinSaveScreenLayout();
+    for (int i = 0; i < 2; i++) sink.Bytes(kSaveNameKeys[i], L.charNames[i]);
+    for (int i = 0; i < SAVE_LOC_NAME_COUNT; i++) sink.Bytes(kSaveLocKeys[i], L.locNames[i]);
+    for (int m = 0; m < 2; m++) {
+        sink.Bytes(kSaveExitKeys[m], L.exitNames[m], L.exitSuffix);
+        sink.Bytes(kSaveHeaderKeys[m], L.headerNames[m], L.headerSuffix);
+    }
+    sink.Bytes("empty_slot", L.emptySlot);
+    sink.Bytes("overwrite", L.overwritePrompt);
+    sink.Bytes("yes_no", L.yesNo);
+    sink.Bytes("no_space_1", L.errLine1);
+    sink.Bytes("no_space_2", L.errLine2);
 }
 
 // ============================================================================
@@ -508,7 +619,7 @@ void EnsureDirectoryExists(const char* path)
 // 3 = a dimmer grey. The port's PrintFormattedText keeps clutX at 0x100 (this
 // build's TextureDesc.clutX is write-only) and selects on the low nibble as a
 // palette ROW instead. So DC mode ships those same four palettes as four CLUT
-// rows in its own `Data/fontus.tim` (tools/port_dc_assets.py, step `font`; the
+// rows in its own `Data/fontus.tim` (written by the launcher's DC import; the
 // PC font's 16 colours are byte-identical to the PS1 CLUT's column 0, so
 // row 0 is the file the port already had) and the mode byte is the row index.
 //
@@ -666,7 +777,7 @@ void DrawSaveCursor(short x, short y, int mode)
         // That is 2*8 for fontus.tim and 2*14 for FONT.TIM - the Japanese
         // DrawSaveCursor (0x004366e0) writes width/height 14 and texU/texV
         // 0x1C/0x1C, which is the same cell one font over.
-        const int glyphW = (GetAssetVersion() != 0) ? 14 : 8;
+        const int glyphW = (Locale_IsJapanese()) ? 14 : 8;
         g_TextureDesc.width = (unsigned short)glyphW;
         g_TextureDesc.height = 14;
         g_TextureDesc.texturePage = 0x1E;
@@ -1409,7 +1520,7 @@ void LoadSaveGameState(int mode, int flags, int useInkRibbon, int sfxBank, int c
                 // on the Japanese screen, which puts the verb first and the negation
                 // after it (0x004b1008 + 0x004b0ff8).
                 PrintFormattedText(55, (short)y, 0, L.exitNames[mode]);
-                PrintFormattedText(55, (short)y, 0, L.exitSuffix);
+                PrintFormattedText(55, (short)y, 0, L.exitSuffixes[mode]);
                 break;
             }
             if ((state == STATE_SAVE_ANIM_STEP1 || state == STATE_SAVE_ANIM_STEP2) && selected_slot == i)
@@ -1485,8 +1596,8 @@ void LoadSaveGameState(int mode, int flags, int useInkRibbon, int sfxBank, int c
         // 2. "     GAME" — spaces don't overwrite, "GAME" follows
         // Result: "SAVE GAME" / "LOAD GAME". Latin in both releases; only the
         // X moves, so the 9-cell word stays centred for either glyph width.
-        PrintFormattedText(L.headerX, 13, 0, L.headerNames[mode]);
-        PrintFormattedText(L.headerX, 13, 0, L.headerSuffix);
+        PrintFormattedText(L.headerXs[mode], 13, 0, L.headerNames[mode]);
+        PrintFormattedText(L.headerXs[mode], 13, 0, L.headerSuffixes[mode]);
 
         // Draw cursor arrow(s) — matching assembly at 0x00493ca8
         // blinkToggle: 0=cursor visible, 1=cursor hidden (toggles every 5 frames)

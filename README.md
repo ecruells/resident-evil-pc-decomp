@@ -173,13 +173,13 @@ X11/Wayland and ALSA/PulseAudio clients, so the bundle does not depend on the
 target's 32-bit package set.
 
 Game data is not included, same as the Windows release — migrate your own copy
-into place with the [asset migrator](INSTALLATION.md#asset-migration) and put the `USA/` (and optionally
-`JPN/`, and the Director's Cut `DC/`) trees next to the launcher.
+into place with the [launcher](INSTALLATION.md#asset-migration), which also
+installs the game itself.
 
 ## Installation
 
-Getting the game data into place - which releases are supported, the asset
-migrator, the folder layout, `config.ini` and choosing the USA / JPN release -
+Getting the game data into place - which releases are supported, the
+launcher, the folder layout, `config.ini` and choosing the USA / JPN release -
 is covered in [INSTALLATION.md](INSTALLATION.md).
 
 ## Features
@@ -192,7 +192,7 @@ game looks exactly as the original. Everything below is read as **WebP** (lossy
 or lossless, any resolution) unless noted:
 
 - **Room backgrounds.** A `Stage<n>/RC*.webp` file is used in place of the
-  `.pak` of the same name. The asset migrator can write a whole tree that way
+  `.pak` of the same name. The launcher can write a whole tree that way
   (*Room backgrounds* option: lossless is the same picture about 20 % smaller),
   and a hand-made high-resolution background is installed the same way.
 - **HD textures.** Any other texture - models, items, menus, fonts, room masks
@@ -207,8 +207,7 @@ or lossless, any resolution) unless noted:
   sheets: Archivo Black for the title menu, Archivo Narrow for the 8x8 text and
   Libertinus Serif / M PLUS 2 for the in-game messages, item names and files
   (`HD/<USA|JPN>/Data/TITLEFNT.TTF`, `FONTUS.TTF` / `FONT.TTF`,
-  `FONTUS_14.TTF` / `FONT_14.TTF`). The asset migrator's HD Pack tab installs
-  them; the fonts are under the SIL OFL 1.1.
+  `FONTUS_14.TTF` / `FONT_14.TTF`). The launcher installs them with an HD pack; the fonts are under the SIL OFL 1.1.
 
 ```ini
 [Textures]
@@ -217,7 +216,7 @@ DumpTextures=0   ; 1 = write every texture to HD/dump/<hash>.png
 ```
 
 `docs/HD_TEXTURES.md` explains how to make a pack and what its limits are. The
-asset migrator's **HD Pack** tab imports the Seamless HD Project pack format (made for Classic REbirth) into `HD/`, grouped by texture type:
+launcher imports the Seamless HD Project pack format (made for Classic REbirth) into `HD/`, grouped by texture type:
 backgrounds and masks from a built-in table, model skins under the model's
 name, the Seamless HD Project movies, and the rest by matching against the
 game's own texture dump. Set `HdTextures=0` or in the game settings menu to switch all of HD mode off without
@@ -234,7 +233,7 @@ its own with four pages, so none of the settings below need a text editor:
 | **DISPLAY** | Window mode (windowed / borderless fullscreen), resolution, vsync. The picture always stays 4:3: a widescreen monitor or window size gets black bars instead of a stretched image. Resolution is the window's size; fullscreen uses the desktop's. |
 | **INPUT** | Every control, for the keyboard and for the gamepad: select a cell and press the new key or button. Each device has a reset row. The arrow keys, Enter and Esc always work in this menu, whatever is bound. |
 | **GAME** | Game mode, region, PS1 ending credits, PS1 FMV subtitles, skip any FMV, Battle Game, western difficulty - the `[Game]` keys and `[Assets] Version` described in the sections below. An entry whose assets are not installed cannot be selected. |
-| **BONUS** | The outfit each playable character wears, with the model shown beside the list, and an on/off switch for each bonus weapon you have unlocked. Moving onto a weapon row shows its owner aiming it: Chris with the rocket launcher and the Minimi, Jill with the Colt Python and the Ingram. |
+| **BONUS** | The [outfit](#outfits) each playable character wears, with the model shown beside the list, and an on/off switch for each bonus weapon you have unlocked. Moving onto a weapon row shows its owner aiming it: Chris with the rocket launcher and the Minimi, Jill with the Colt Python and the Ingram. |
 
 Game mode and region are read once at start-up, so changing either needs a
 restart: **APPLY AND RESTART** on the GAME page does it for you, and leaving the
@@ -248,20 +247,44 @@ every mode:
 | Alternate outfit (Chris, Jill) | getting the special key, in any mode |
 | PC outfit (Chris, Jill) | getting the special key in the original mode |
 | Director's Cut outfit (Chris, Jill, Rebecca) | clearing the Director's Cut's ADVANCED (arrange) game |
-| Saturn outfit (Chris, Jill) | getting the special key in Saturn mode |
+| Saturn outfits (Chris, Jill) | getting the special key in Saturn mode |
 | Rocket launcher | earning it at the ending, in any mode |
 | Colt Python | the ADVANCED best ending of the Director's Cut |
 | Ingram (Jill) / Minimi (Chris) | earning it at the ending in the original mode |
 
-An outfit other than DEFAULT is worn in every mode, in the campaign and in the
-Battle Game, and takes priority over the wardrobe. A bonus weapon that is
+A bonus weapon that is
 switched on is put in the item box when a **new game** of the campaign starts;
 the Battle Game never uses the bonus weapons (nor the Colt Python's infinite
-ammo). The Director's
-Cut and Saturn outfits need those releases migrated (see [Asset migration](INSTALLATION.md#asset-migration)).
+ammo).
 
-The menu needs the title font, `Data/TITLEFNT.BIN`, which the asset migrator's
-PC tab writes; without it the title keeps the art the release shipped with and
+### Outfits
+
+**DEFAULT** leaves it to the game, as in each release: the usual outfit, the
+Director's Cut's own in its ADVANCED game, or what was picked in the wardrobe.
+Any other choice is worn in every mode, in the campaign, its cutscenes and the
+Battle Game, and takes priority over the wardrobe.
+
+Outfits are folders in the base tree. The launcher puts there the models of every
+release you import - the original outfits as **CLASSIC** - and its **Outfits**
+page shows them in 3D, picks one, and adds or removes your own (the releases'
+cannot be removed, and stay locked until earned; yours are always available):
+
+```
+Enemy/outfits/jill/my-outfit/
+    outfit.json     { "name": "My outfit" }
+    MODEL.EMD       a player model in the PC format
+```
+
+`outfit.json` can also hold `short` (a name of up to 11 letters for the options
+page), `order` (its place in the list), `model` (another file name), `hd` (the
+name of its [HD skin](docs/HD_TEXTURES.md)) and `unlock` (`alternate`, `pc`, `dc`
+or `saturn`: the bonus in the table above it waits for). The choice is kept in
+`config.ini` under `[Outfits]`, by folder name. A model the engine cannot use is
+left out of the list. The launcher also accepts PlayStation and Saturn `.EMD`
+files, and turns any other character's model into one the player can wear.
+
+The menu needs the title font, `Data/TITLEFNT.BIN`, which the launcher
+writes; without it the title keeps the art the release shipped with and
 has no OPTIONS item.
 
 ### Options menu (in game)
@@ -289,7 +312,7 @@ holds only the files the Director's Cut changes or adds, laid out like a base
 tree. `ResolveAssetRoot` (`src/system/AssetPath.cpp`) probes it first and falls
 through to the base tree for the folders the DC disc genuinely cannot supply, so
 the base trees stay complete and pristine and several releases can share one
-install. Build the overlay with the Director's Cut tab of the asset migrator; the
+install. Build the overlay with the launcher; the
 full design is in `docs/DC_PORT.md`.
 
 ### PS1 ending credits
@@ -325,11 +348,10 @@ in OG mode):
 | `Data/BIO.TIM` | the RESIDENT EVIL logo |
 | `Movie/STFC.mp4`, `Movie/STFJ.mp4` | the PS1 movies, which have no text in them |
 
-The Director's Cut tab of the asset migrator already writes all of these into
-`DC/`. For OG mode, tick **Add PS1 assets from a PS1 disc image** on the PC
-Assets tab and point it at a PS1 disc (the 1996 release or the Director's Cut).
-Use a raw `.bin`/`.cue` image so the movies keep their CD-XA audio. If the
-`.STF` files are missing, the ending plays the PC credit movie as before.
+The launcher writes all of these when it imports a Director's Cut disc: into
+`DC/`, and the `.STF` files into the base tree for OG mode. The two movies come
+with its "Replace the PC's movies" option. If the `.STF` files are missing, the
+ending plays the PC credit movie as before.
 
 ### Skippable FMVs
 

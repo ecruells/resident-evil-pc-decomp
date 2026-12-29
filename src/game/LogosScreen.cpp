@@ -27,7 +27,7 @@ extern void title_state(void);                  // TitleScreen.cpp
 // The port's fade machinery is the same: type 2 is the black fade, and a
 // negative counter starts it full and runs it down.
 //
-// The asset migrator copies the file from the Dual Shock disc into the base
+// The Decomp Launcher copies the file from the Dual Shock disc into the base
 // tree's Data folder; without it this does nothing, in any mode.
 // ============================================================================
 static void dualshock_warning_screen(void)
@@ -36,7 +36,8 @@ static void dualshock_warning_screen(void)
     if (s_shown) return;
     s_shown = 1;
 
-    if (!AssetBaseHasFile(-1, "Data/GWARNIN1.TIM")) return;
+    if (!AssetBaseHasFile(-1, "Data/GWARNIN1.TIM") &&
+        !AssetBaseHasFile(-1, "Data/GWARNIN1.webp")) return;
     const size_t size = LoadFile(GAME_DATA_ROOT "data\\gwarnin1.tim", g_TimImageBuffer, 0x20);
     // A TIM: id 0x10, flags 2 (16 bpp, no CLUT), then the image block - its
     // length, the VRAM x/y and the 320x240 size - and the pixels at +20.

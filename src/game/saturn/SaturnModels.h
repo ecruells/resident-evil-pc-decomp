@@ -63,7 +63,7 @@
 
 // The Saturn's alternate outfits. The Saturn calls its files EM1030..EM1033 - the
 // OG's and the DC's own alternate-outfit names, which are different models - so
-// the migrator writes them as EM1060/EM1061 (Chris) and EM1160/EM1161 (Jill) and
+// the launcher writes them as EM1060/EM1061 (Chris) and EM1160/EM1161 (Jill) and
 // the port reaches them by model-table INDEX, never by name:
 //
 //   disc em1030/em1031 (Saturn slot 51, flag 112 only)      ->  28  em1060/em1160
@@ -79,7 +79,7 @@
 // outfit indices are 0x33-0x35, 0x38, 0x39, 0x3B and 0x44, and the DC reads its
 // own table. The remap is the Saturn's own mode only: a Battle Game run borrowed
 // from OG or DC keeps the save's outfit (saturn_mode_is_borrowed), and it is also
-// skipped when the migrator has not written the files yet, so an overlay built
+// skipped when the launcher has not written the files yet, so an overlay built
 // before this existed still loads the base tree's outfits.
 #define SATURN_EMD_INDEX_OUTFIT_1     28
 #define SATURN_EMD_INDEX_OUTFIT_2     29
@@ -104,9 +104,9 @@ int saturn_emd_is_outfit(unsigned char modelIndex);
 // sets/clears flags 112/113, ORs 8 into the character model id and starts event
 // 1. The disc RDT's event 0 is the PS1 one-shot costume script and never runs.
 //
-// The port does not carry that code. The asset migrator rewrites the room
-// instead (tools/asset_migrator/src/core/SaturnWardrobe.cpp, reference
-// tools/saturn_wardrobe_rdt.py): area 4 runs event 0 (outfit 2, flags 112+113),
+// The port does not carry that code. The Decomp Launcher rewrites the room
+// instead (its src/core/SaturnWardrobe.cpp, reference
+// tools/saturn_wardrobe_rdt.py there): area 4 runs event 0 (outfit 2, flags 112+113),
 // area 5 a new event 3 (outfit 1, flag 112), each offering the default outfit
 // back when it is the one worn, with the Saturn's three texts as room messages.
 // That is how the Director's Cut does its own arrange wardrobe (Stage8/ROOM81C0),
@@ -128,7 +128,7 @@ unsigned char saturn_emd_model_index(unsigned char modelIndex);
 // The Tick's own sound effects. The Hunter's eight enemy-sound slots (0-7:
 // He_walkA, He_walkB, He_jump, He_att, He_land, He_smash, He_dam, He_Nout) are
 // filled, on the Saturn, from the stage-3 room SE bank (/SND/SE308.CDP), which
-// the asset migrator renders into SATURN/Sound as Tk_*. The song a slot
+// the Decomp Launcher renders into SATURN/Sound as Tk_*. The song a slot
 // plays is the one the bank's own table names (core/SaturnMusic.h), not song
 // <slot>. The Tick's stab also uses slot 8, empty on the PC. Given a slot, the
 // name the PC's room row holds for it and the row itself, returns the Saturn's

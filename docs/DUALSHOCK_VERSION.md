@@ -28,26 +28,24 @@ DS root folder is `PSXUSA/`, the DC's `PSX/`):
 | `ITEM_M2/FILEI*`, `FILEM_*` | new | per-page file art (not used) |
 | Track 2 (CD audio, 3:32) | new | not analysed |
 
-## Asset migrator (Director's Cut tab)
+## Import
 
-The DS disc is accepted as a Director's Cut source; `isDualShockDisc`
-(`core/Migrate.cpp`) recognises it by `DATA/GWARNIN1.TIM` or `ZMOVIE/`. The DC
-overlay is built from it as from the DC, plus:
+The launcher takes the DS disc as a Director's Cut source, building `DC/` from it
+as from the DC (with **`DC/DUALSHOCK.TXT`**, the marker that the overlay's rooms
+are the DS build's), and imports what only it has (`importDualShock`,
+`src/core/Import.cpp`):
 
-- **Dual Shock soundtrack** -> `<tree>/Sound/DUALSHOCK/BGM_xx.WAV|ogg` for every
-  base tree that exists (`migrateDualShockBgm`, `core/Ps1Audio.cpp`), with an
-  `AUDIO.TXT`. Rendered by the existing SEP/SPU renderer, levelled to each PC
-  file's RMS like the PS1 audio import.
-- **Dual Shock movies** (optional, ffmpeg) -> `<tree>/Movie/DUALSHOCK/<PC name>.mp4`
-  (`OJ`->`OU`, `PJ`->`PU`, `ED4`->`EU4`, `ED5`->`EU5` in the USA tree). STFR has no
-  PC slot and is skipped. "Convert movies" does nothing for this disc - it has
-  no un-rescored movies, so `DC/Movie` is left as it was.
-- **Warning screen** -> `<tree>/Data/GWARNIN1.TIM`.
-- **`DC/DUALSHOCK.TXT`**, the marker that the overlay's rooms are the DS
-  build's. A later run from the plain DC removes it.
-
-`re1am_selftest dc <image> <target> USA [--ds-no-music] [--ds-ogg] [--ds-movies] [--ds-no-warning]`
-runs it headlessly (about 30 s without backgrounds).
+- **Soundtrack** -> `<tree>/Sound/alt/DUALSHOCK/BGM_xx`, with an `AUDIO.TXT`.
+  `[Sound] Soundtrack=DUALSHOCK` plays it. (`Sound/alt/SATURN` is the Saturn's.)
+- **Movies** -> `<tree>/Movie/DUALSHOCK/<PC name>.mp4`. STFR has no PC slot and is
+  skipped.
+- **Warning screen** -> `<tree>/Data/GWARNIN1.webp` (or `.TIM`).
+- **Vibration** in the base tree's rooms (`src/core/Vibration.cpp`): the commands
+  below are grafted into the PC's own event scripts by a three-way merge, and the
+  patched rooms listed in `<tree>/VIBRATION.TXT`. 53 rooms take 530 of the
+  disc's 540 commands; the rest sit in scripts the PC release rewrote. Stripping
+  the commands out again gives the PC's scripts back exactly. A `DC/` built from
+  the plain Director's Cut gets the disc's rooms instead.
 
 ## Game
 
@@ -191,7 +189,8 @@ covers them.
 
 The PC release has its costume commands at 0x4F/0x50, so `scd_dispatch`
 (`RoomEvents.cpp`) runs these only for a room file read from the DC overlay
-while `DC/DUALSHOCK.TXT` exists (`Vib_NoteRoomFile`, `RoomInit.cpp`).
+while `DC/DUALSHOCK.TXT` exists, or a base-tree room listed in
+`VIBRATION.TXT` (`Vib_NoteRoomFile`, `RoomInit.cpp`).
 `tools/mine_room_scd.py` and `tools/rdt_event_editor.html` do not know them.
 
 ## Not done

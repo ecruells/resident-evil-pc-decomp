@@ -14,7 +14,7 @@
 #include "dc/Items.h"        // DC_ITEM_BERETTA_CUSTOM
 #include "saturn/SaturnModels.h"
 #include "saturn/SaturnBattle.h"
-#include "Bonus.h"
+#include "Outfits.h"
 #include "WeaponTexture.h"
 
 // ============================================================================
@@ -72,16 +72,8 @@ int __stdcall VideoDriver_ClearState348(void* obj, void* context);
 // Jill scenario was misaligned throughout. Verified against 0x004c1320: index 26
 // through 35 are em100a, index 36 is em1020, index 53 is char10, index 79
 // through 88 are em110a and index 89 is em1020.
-//
-// Port: the original's 106 rows are followed by a third block, the bonus
-// outfits (Bonus.h, EMD_ROW_BONUS_FIRST). Those are the Director's Cut's and
-// the Saturn's exclusive player models, which the asset migrator copies into
-// the base tree under names no release uses so they cannot collide with the
-// PC's own EM1032/EM1033. Nothing reaches these rows through the block
-// formula - its largest index is 53 + 52 = 105 - only LoadEntityEMD's bonus
-// override does, by row number.
 // ============================================================================
-static const char g_emdPathTable[112][17] = {
+static const char g_emdPathTable[106][17] = {
     //  Player
     "enemy/char10.emd", // chris
     "enemy/char11.emd", // jill
@@ -195,20 +187,11 @@ static const char g_emdPathTable[112][17] = {
     "enemy/em102e.emd",
     "enemy/em1031.emd", // Jill alternative outfit 1 (Black tanktop)
     "enemy/em1033.emd", // Jill alternative outfit 2 (Red tanktop) PC exclusive
-
-    // Bonus outfits (port; rows EMD_ROW_BONUS_FIRST.., see Bonus.h)
-    "enemy/em1052.emd", // 106: Chris, Director's Cut arrange outfit (DC EM1032)
-    "enemy/em1053.emd", // 107: Jill, Director's Cut arrange outfit (DC EM1033)
-    "enemy/em1055.emd", // 108: Rebecca, Director's Cut arrange outfit (DC EM1035)
-    "enemy/em1061.emd", // 109: Chris, Saturn exclusive outfit
-    "enemy/em1161.emd", // 110: Jill, Saturn exclusive outfit
-    "enemy/em1035.emd", // 111: Rebecca's DC outfit under the DC overlay's own
-                        //      name, for a tree migrated before the base copy
 };
 // The size is written as a literal above because tools/verify_saturn_models.py
 // and tools/verify_dc_entity_models.py find the table by its declaration.
-static_assert(sizeof(g_emdPathTable) / sizeof(g_emdPathTable[0]) == EMD_ROW_COUNT,
-              "g_emdPathTable must hold the two 53-entry blocks plus the bonus rows");
+static_assert(sizeof(g_emdPathTable) / sizeof(g_emdPathTable[0]) == 2 * 53,
+              "g_emdPathTable must hold the two 53-entry blocks");
 
 // ============================================================================
 // Weapon animation path table (0x004c1ca8)
@@ -503,7 +486,7 @@ void InitScaMatrix(int param1, ScaMatrixData* scaData)
 
 // ============================================================================
 // LoadNpcOutfit - port-added (no original address).
-// Puts a bonus outfit (Bonus.h) on a cutscene NPC that has just been loaded.
+// Puts a chosen outfit (Outfits.h) on a cutscene NPC that has just been loaded.
 //
 // An EMD ends in a five-dword directory: [1] skeleton, [2] animations, [3] mesh,
 // [4] texture, with the mesh and the texture the last two sections. A player
@@ -599,7 +582,7 @@ static void HdCheckModelBaseSkin(const char* key, const char* relPath,
                                  const unsigned char* file, unsigned int size)
 {
     if (!HdTextures_Active() || key == NULL || key[0] == '\0') return;
-    if (strncmp(key, "USA/", 4) == 0 || strncmp(key, "JPN/", 4) == 0) return;   // the base tree's own
+    if (AssetKeyIsBaseTree(key)) return;   // the base tree's own
     if (HdTextures_BaseFallbackKnown(key)) return;
 
     bool same = false;
@@ -628,7 +611,30 @@ static void HdCheckModelBaseSkin(const char* key, const char* relPath,
     HdTextures_SetBaseFallback(key, same);
 }
 
-static void LoadNpcOutfit(const BonusModel* outfit, int npcBase, unsigned int npcSize, int* modelPtr,
+// The HD skin's name of an outfit whose file is at FILE_PATH: the one its
+// outfit.json gives, else the file's own. Call with the load's overlay set.
+static void OutfitHdKey(const OutfitModel* outfit, char* key, size_t keySize)
+{
+    if (outfit->hdKey[0] != '\0') {
+        snprintf(key, keySize, "%s", outfit->hdKey);
+    } else if (AssetSourceKey(FILE_PATH, key, keySize) == NULL) {
+        key[0] = '\0';
+    }
+}
+
+// HdCheckModelBaseSkin for a key that names another file than the one loaded:
+// the outfits folder's copy of the DC's EM1032 is "DC/Enemy/EM1032", so the
+// base tree's Enemy/EM1032 is what it could borrow from.
+static void HdCheckOutfitBaseSkin(const char* key, const unsigned char* file, unsigned int size)
+{
+    const char* slash = strchr(key, '/');
+    char rel[140];
+    if (slash == NULL) return;
+    snprintf(rel, sizeof(rel), "%s.EMD", slash + 1);
+    HdCheckModelBaseSkin(key, rel, file, size);
+}
+
+static void LoadNpcOutfit(const OutfitModel* outfit, int npcBase, unsigned int npcSize, int* modelPtr,
                           char* hdKey, size_t hdKeySize)
 {
     const unsigned int npcEnd = npcSize & 0xFFFFFFFC;
@@ -637,25 +643,29 @@ static void LoadNpcOutfit(const BonusModel* outfit, int npcBase, unsigned int np
     const unsigned int npcMesh = npcDir[3] & 0xFFFFFFFC;
     const unsigned int npcTim = npcDir[4] & 0xFFFFFFFC;
     if (!(npcSkel < npcMesh && npcMesh < npcTim && npcTim < npcEnd - 0x14)) {
-        dbg_printf("[bonus] NPC model has an unexpected layout - outfit not applied\n");
+        dbg_printf("[outfit] NPC model has an unexpected layout - outfit not applied\n");
         return;
     }
 
     // Read the outfit past the NPC file, so nothing of the NPC is lost until
     // the outfit has been checked. g_DataBuffer's port headroom covers it.
     unsigned char* src = (unsigned char*)(npcBase + npcEnd);
-    sprintf(FILE_PATH, "%s%s", GAME_DATA_ROOT, g_emdPathTable[outfit->row]);
+    if (src + outfit->size + 0x40 > g_DataBuffer + sizeof(g_DataBuffer)) {
+        dbg_printf("[outfit] no room left for %s on an NPC\n", outfit->file);
+        return;
+    }
+    sprintf(FILE_PATH, "%s%s", GAME_DATA_ROOT, outfit->file);
     char savedOverlay[16] = "";
     strncpy(savedOverlay, GetAssetModeName(), sizeof(savedOverlay) - 1);
     SetAssetMode(outfit->overlay);
     const unsigned int size = LoadFile(FILE_PATH, src, 32);
     char outfitKey[128];
-    if (AssetSourceKey(FILE_PATH, outfitKey, sizeof(outfitKey)) == NULL) outfitKey[0] = '\0';
+    OutfitHdKey(outfit, outfitKey, sizeof(outfitKey));
     SetAssetMode(savedOverlay);
     if (size == 0xFFFFFFFF || size < 0x20) {
         return;
     }
-    HdCheckModelBaseSkin(outfitKey, g_emdPathTable[outfit->row], src, size);
+    HdCheckOutfitBaseSkin(outfitKey, src, size);
 
     const unsigned int end = size & 0xFFFFFFFC;
     const unsigned int* dir = (const unsigned int*)(src + end - 0x14);
@@ -663,7 +673,7 @@ static void LoadNpcOutfit(const BonusModel* outfit, int npcBase, unsigned int np
     const unsigned int mesh = dir[3] & 0xFFFFFFFC;
     const unsigned int tim = dir[4] & 0xFFFFFFFC;
     if (!(skel < mesh && mesh < tim && tim < end - 0x14)) {
-        dbg_printf("[bonus] %s has an unexpected layout - outfit not applied\n", FILE_PATH);
+        dbg_printf("[outfit] %s has an unexpected layout - outfit not applied\n", FILE_PATH);
         return;
     }
 
@@ -699,7 +709,7 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
     unsigned char bVar6 = g_TextureCurrentPage;
 
     // Saturn: the outfit is the pair of scenario flags its wardrobe writes
-    // (the migrator's patched ROOM11C/61C scripts), not the PC's one-way costume bit (room_set raises
+    // (the launcher's patched ROOM11C/61C scripts), not the PC's one-way costume bit (room_set raises
     // that bit on every wardrobe visit). Derive the bit from flag 112 so changing
     // back to the default outfit, and a loaded save, both come out right; flag 113
     // then picks which outfit (saturn_emd_model_index). A borrowed Battle run keeps
@@ -712,24 +722,25 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
         }
     }
 
-    // Port: an outfit chosen on the title screen's OPTIONS > BONUS page
-    // (Bonus.h). This part is the player's own model - ids 0, 1 and 3 loaded into
-    // the player entity - and it takes priority over every release's costume
-    // logic below, in the campaign and in the Battle Game alike, so none of the
-    // remaps run for it: the model is named by table row and tree instead.
+    // Port: an outfit the player chose (Outfits.h). This part is the player's
+    // own model - ids 0, 1 and 3 loaded into the player entity - and it takes
+    // priority over every release's costume logic below, in the campaign and in
+    // the Battle Game alike, so none of the remaps run for it: the model is
+    // named by file and tree instead. With DEFAULT chosen there is no override
+    // and all of that logic - the arrange outfit, the wardrobes - is stock.
     // `plainPlayer` also covers the options page asking for the stock model,
     // which must not pick up a costume flag an earlier game left set.
-    BonusModel bonusModel = { -1, "" };
+    OutfitModel outfitModel;
     const int isPlayerLoad = ((void*)em == (void*)&g_playerEntity) && entity_id < 4;
-    const int bonusOutfit = isPlayerLoad && bonus_player_model(entity_id, &bonusModel);
-    const int plainPlayer = bonusOutfit || (isPlayerLoad && bonus_preview_active());
+    const int playerOutfit = isPlayerLoad && outfit_player_model(entity_id, &outfitModel);
+    const int plainPlayer = playerOutfit || (isPlayerLoad && outfit_preview_active());
 
     // The same choice dresses the cutscene NPC of that character, as the DC's
     // ADVANCED does. The NPC's own file is loaded as usual - it is what holds
     // the cutscene animations - and the outfit's mesh and texture replace its
     // own afterwards (LoadNpcOutfit), so the DC's remap is not taken for it.
-    BonusModel npcOutfitModel = { -1, "" };
-    const int npcOutfit = !isPlayerLoad && bonus_npc_model(entity_id, &npcOutfitModel);
+    OutfitModel npcOutfitModel;
+    const int npcOutfit = !isPlayerLoad && outfit_npc_model(entity_id, &npcOutfitModel);
 
     if (!plainPlayer && (g_main_state_flags2 & MSF2_COSTUME_VARIANT) != 0 && entity_id < 2) {
         entity_id = (unsigned char)g_bCostumeVariant + 0x33;
@@ -759,8 +770,8 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
     // The port's table is the OG's; in DC mode a handful of indices name a
     // different file (dc/EntityModels.cpp). NULL = the table entry stands.
     const char* emdPath = g_emdPathTable[(g_playerEntity.id & 1) * 53 + entity_id];
-    if (bonusOutfit) {
-        emdPath = g_emdPathTable[bonusModel.row];
+    if (playerOutfit) {
+        emdPath = outfitModel.file;
     }
     if (!plainPlayer && g_bDcMode) {
         const char* dcPath = dc_emd_path(entity_id, (unsigned char)(g_playerEntity.id & 1));
@@ -783,12 +794,12 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
     SetSpriteBufferFlag();
 
     // A load that has to come from one particular tree whatever the session's
-    // overlay is: the borrowed DC outfit above, and a bonus outfit, whose tree
+    // overlay is: the borrowed DC outfit above, and a chosen outfit, whose tree
     // ("" = the base tree) is part of what names it - in DC mode the plain
     // path "enemy/em1032.emd" would be the DC's model, not the PC's.
     const char* loadOverlay = NULL;
     if (dcOutfitLoad) loadOverlay = "DC";
-    if (bonusOutfit)  loadOverlay = bonusModel.overlay;
+    if (playerOutfit) loadOverlay = outfitModel.overlay;
     char savedOverlay[16] = "";
     if (loadOverlay != NULL) {
         strncpy(savedOverlay, GetAssetModeName(), sizeof(savedOverlay) - 1);
@@ -798,11 +809,16 @@ void LoadEntityEMD(Entity* em, unsigned char entity_id)
     // Port: the file's name for an HD skin (HdTextures.h), taken while the
     // overlay the load used is still set, so it names the tree it came from.
     char hdKey[128];
-    if (AssetSourceKey(FILE_PATH, hdKey, sizeof(hdKey)) == NULL) hdKey[0] = '\0';
+    if (playerOutfit) OutfitHdKey(&outfitModel, hdKey, sizeof(hdKey));
+    else if (AssetSourceKey(FILE_PATH, hdKey, sizeof(hdKey)) == NULL) hdKey[0] = '\0';
     if (loadOverlay != NULL) SetAssetMode(savedOverlay);
     int data_pointer = (int)g_loadDataDestPointer;
     if (fileSize != 0xFFFFFFFF) {
-        HdCheckModelBaseSkin(hdKey, emdPath, (const unsigned char*)data_pointer, fileSize);
+        if (playerOutfit) {
+            HdCheckOutfitBaseSkin(hdKey, (const unsigned char*)data_pointer, fileSize);
+        } else {
+            HdCheckModelBaseSkin(hdKey, emdPath, (const unsigned char*)data_pointer, fileSize);
+        }
     }
 
     if ((g_main_state_flags2 & MSF2_COSTUME_VARIANT) != 0 && (unsigned int)g_bCostumeVariant - entity_id == -51) {
@@ -988,7 +1004,7 @@ void LoadEquippedWeaponAnimation(unsigned char weapon_id, unsigned char param_2,
         g_TextureBankID = 0x16;
         ProcessTmdTextures(2, (unsigned int*)joint->anim_slot_ptr, 0x16, 7);
         // Port: the gun's packets onto the weapon's own texture, when the
-        // migrator wrote one (WeaponTexture.h). Without it nothing changes.
+        // launcher wrote one (WeaponTexture.h). Without it nothing changes.
         WeaponTexture_Apply(weaponPath, g_playerEntity.id & 3,
                             (unsigned int*)joint->anim_slot_ptr);
         g_TextureBankID = prevBank;

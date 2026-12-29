@@ -32,6 +32,7 @@
 #include "saturn/SaturnBattle.h"
 #include "Bonus.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
 #include <cstdio>
 #include <cstring>
 
@@ -159,7 +160,7 @@ static const CreditEntry s_creditEntriesJpn[12] = {       // 0x004b20d0 (Biohaza
 // The two originals each read one absolute table, so the version picks which.
 static const CreditEntry* credit_entries(void)
 {
-    return (GetAssetVersion() != 0) ? s_creditEntriesJpn : s_creditEntries;
+    return (Locale_IsJapanese()) ? s_creditEntriesJpn : s_creditEntries;
 }
 
 // ============================================================================
@@ -311,7 +312,7 @@ static void ending_draw_text(void)
     // 8px cells in fontus.tim, 14px cells in the Japanese FONT.TIM. See the
     // sibling renderers PrintText8x14 / PrintFormattedText / draw_item_name,
     // which switch on the same flag.
-    const int glyphW = (GetAssetVersion() != 0) ? 14 : 8;
+    const int glyphW = (Locale_IsJapanese()) ? 14 : 8;
 
     const unsigned char* p = (const unsigned char*)PRINT_TEXT_BUFFER;
     do {
@@ -375,7 +376,7 @@ static void ending_result_draw(void)
             // does. Cell width follows the font: USA 0x00410f40 writes 8,
             // Biohazard.exe 0x0043daa0 writes 0xe.
             s->tex.texturePage         = 0x1E;
-            s->tex.width         = (unsigned short)((GetAssetVersion() != 0) ? 0x0E : 8);
+            s->tex.width         = (unsigned short)((Locale_IsJapanese()) ? 0x0E : 8);
             s->tex.height        = 0x0E;
             s->tex.clutX         = 0x100;
             s->tex.clutY = 0x1E0;
@@ -391,7 +392,7 @@ static void ending_result_draw(void)
             // Save count. The counter is one ahead of the number of saves the
             // player actually made, so it is decremented unless it is zero.
             s->tex.texturePage         = 0x1E;
-            s->tex.width         = (unsigned short)((GetAssetVersion() != 0) ? 0x0E : 8);
+            s->tex.width         = (unsigned short)((Locale_IsJapanese()) ? 0x0E : 8);
             s->tex.height        = 0x0E;
             s->tex.clutX         = 0x100;
             s->tex.clutY = 0x1E0;

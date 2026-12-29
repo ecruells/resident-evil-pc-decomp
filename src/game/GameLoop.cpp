@@ -21,6 +21,7 @@
 #include <cstdarg>
 #include "../DebugPrint.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
 #include "saturn/SaturnRoomObjects.h"
 #include "saturn/SaturnBattle.h"
 #include "saturn/SaturnTyrant.h"
@@ -414,7 +415,7 @@ LAB_00480e89:
                             59 - (unsigned int)g_CountdownTimer % 60,
                             DAT_004d2294 / -3 + 9,
                             (DAT_004d2294 + 1) % 10);
-                    PrintText8x14((short)((GetAssetVersion() != 0) ? 0x68 : 0x84),
+                    PrintText8x14((short)((Locale_IsJapanese()) ? 0x68 : 0x84),
                                  0x20, (0x77 < g_CountdownTimer) + 1, 0);
                     goto LAB_00480d7c;
                 }

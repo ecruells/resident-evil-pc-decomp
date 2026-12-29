@@ -131,8 +131,8 @@ The tag set (verified against the original binary via Ghidra):
 | Tag | Meaning | Operand |
 |-----|---------|---------|
 | `0x01` | End-of-text marker | next byte: `0` = wait for input, `N` = auto-dismiss after N frames |
-| `0x02` | Next page / skip | — |
-| `0x03` | Newline (line break) | optional page-delay byte |
+| `0x02` | Line break (`message_render_chars` moves down 16 px; the reveal loop just steps over it) | — |
+| `0x03` | Page break (counts lines; at a page end waits for a button when the operand is 0, else that many frames) | 1 byte, delay |
 | `0x04` | Skip embedded tags | — |
 | `0x05` | Set text CLUT color | 1 byte, color index |
 | `0x06` | **Item-name lookup** | 1 byte: item id (`0` = selected item) |
@@ -257,6 +257,19 @@ game-text regions of **14x14** glyphs, 18 columns each:
 | Right page | u 256..507, v = r*14 | r = 0..17 | `0xF9 nn`, `0xFA nn` |
 
 The third 256-wide page (u 512..767) is empty.
+
+**The laboratory has its own `0xFA` kanji.** Rows 14-17 of the right page are
+swapped by stage: `0x0044C390` (`Biohazard.exe`), run when a stage starts, loads
+`data\Pbfont3n.tim` over page `0x1F` when `g_stageId` is 4 and
+`data\Pbfont1.tim` again on the way out. `data\FONT02.PIX` holds the
+laboratory's four rows alone (256x56, 4 bpp) and `FONT01.PIX` the ordinary ones,
+which are also in `FONT.TIM`. So `FA 10` is 属 in the mansion (配属されました)
+and 厳 in the laboratory (厳重にロックされている); the last twelve cells
+(`FA 3C`..`47`) are the same on both. The port keeps `FONT02.PIX` as a second
+texture (`JpnLabFont_Load`, `TextureLoader.cpp`) that `AddTintSprite` draws from
+in that stage. In the tables they are `LAB` (`tools/jpn_font_table.py`) and the
+`lab` field of `kJpnGlyphs`. Seven laboratory glyphs (議 径 趣 貸 伝 届 半)
+are used by no text and were read from the bitmap only.
 
 ```
 plain byte b (0x0C..0xF7)   left page,   row b/18,        col b%18

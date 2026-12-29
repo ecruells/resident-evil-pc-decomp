@@ -122,6 +122,8 @@
     <ClCompile Include="src\system\DisplayConfig.cpp" />
     <ClCompile Include="src\system\Cleanup.cpp" />
     <ClCompile Include="src\system\AssetPath.cpp" />
+    <ClCompile Include="src\system\Locale.cpp" />
+    <ClCompile Include="src\system\Json.cpp" />
     <ClCompile Include="src\system\AudioFile.cpp" />
     <ClCompile Include="src\system\PngImage.cpp" />
     <ClCompile Include="src\system\WebpImage.cpp" />
@@ -150,6 +152,9 @@
     <ClCompile Include="src\game\CollisionDebug.cpp" />
     <ClCompile Include="src\game\RoomCollision.cpp" />
     <ClCompile Include="src\game\RoomInit.cpp" />
+    <ClCompile Include="src\game\LocaleText.cpp" />
+    <ClCompile Include="src\game\Font8U.cpp" />
+    <ClCompile Include="src\game\LocaleTextCodec.cpp" />
     <ClCompile Include="src\game\EffectSprites.cpp" />
     <ClCompile Include="src\game\Room.cpp" />
     <ClCompile Include="src\game\RoomBackgroundWebp.cpp" />
@@ -215,6 +220,7 @@
     <ClCompile Include="src\game\TitleMenuFont.cpp" />
     <ClCompile Include="src\game\TitleScreen.cpp" />
     <ClCompile Include="src\game\Bonus.cpp" />
+    <ClCompile Include="src\game\Outfits.cpp" />
     <ClCompile Include="src\game\CharacterSelectionScreen.cpp" />
     <ClCompile Include="src\game\SaveLoadScreen.cpp" />
     <ClCompile Include="src\game\GteMatrix.cpp" />

@@ -8,6 +8,9 @@
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
 #include "../system/PngImage.h"
+#include "../system/WebpImage.h"
+#include "../system/Json.h"
+#include "../system/Locale.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -41,8 +44,66 @@ BOOL s_active = FALSE;
 // writes the line's greyscale level over the decoded movie and skips
 // fully-zero pixels, so level 0 is transparent and every other level is drawn
 // opaque.
+// Port-only: the locale's own subtitle set, "<locale>/data/jimakuNN.webp"
+// (docs/LOCALIZATION.md); its timing is in data/jimaku.json (ApplyLocaleCues). The picture is 320 wide or a multiple, lines 18 rows at
+// that scale. With alpha it is drawn as it is; without, its first channel is
+// the level, as in the PNG set (0 = clear).
+BOOL BuildLocaleTrackTexture(Track& t, BOOL* found)
+{
+    *found = FALSE;
+    char rel[64];
+    const char* dot = strrchr(t.file, '.');
+    const int stem = dot != NULL ? (int)(dot - t.file) : (int)strlen(t.file);
+    snprintf(rel, sizeof(rel), "data/%.*s.webp", stem, t.file);
+    char path[MAX_PATH];
+    if (Locale_FilePath(rel, path, sizeof(path)) == NULL) return FALSE;
+    *found = TRUE;
+
+    size_t size = 0;
+    unsigned char* file = static_cast<unsigned char*>(plat_file_read_all(path, &size));
+    if (file == NULL) return FALSE;
+    std::vector<unsigned char> rgba;
+    int w = 0;
+    int h = 0;
+    const bool decoded = WebpDecodeRGBA(file, size, &rgba, &w, &h);
+    free(file);
+    const int lineH = (w > 0 && (kLineH * w) % kLineW == 0) ? kLineH * w / kLineW : 0;
+    if (!decoded || w < kLineW || w % kLineW != 0 || lineH == 0 || h < lineH || h % lineH != 0) {
+        dbg_printf("[subs] %s: not a %d-wide (or multiple) picture of %d-row lines\n", rel,
+                   kLineW, kLineH);
+        return FALSE;
+    }
+    t.lineCount = h / lineH;
+
+    bool alpha = false;
+    for (size_t i = 3; i < rgba.size() && !alpha; i += 4) alpha = rgba[i] != 0xFF;
+    std::vector<DWORD32> tex((size_t)w * (size_t)h);
+    for (size_t i = 0; i < tex.size(); ++i) {
+        const unsigned char* p = &rgba[i * 4];
+        if (alpha) {
+            tex[i] = ((DWORD32)p[3] << 24) | ((DWORD32)p[2] << 16) | ((DWORD32)p[1] << 8) | p[0];
+        } else {
+            const DWORD32 a = p[0];
+            tex[i] = a ? (0xFF000000u | (a << 16) | (a << 8) | a) : 0x00000000u;
+        }
+    }
+    t.texture = MARNI_NULL_HANDLE;
+    dbg_printf("[subs] %s: %d line(s) from the locale\n", rel, t.lineCount);
+    return MarniCreateTexture(w, h, 32, tex.data(), &t.texture);
+}
+
+BOOL LocaleHasSubtitles(void)
+{
+    char path[MAX_PATH];
+    return Locale_FilePath("data/jimaku00.webp", path, sizeof(path)) != NULL ? TRUE : FALSE;
+}
+
 BOOL BuildTrackTexture(Track& t)
 {
+    BOOL fromLocale = FALSE;
+    if (BuildLocaleTrackTexture(t, &fromLocale)) return TRUE;
+    if (fromLocale) return FALSE;
+
     char path[MAX_PATH];
     if (snprintf(path, sizeof(path), GAME_DATA_ROOT_JPN "data\\%s", t.file) < 0) {
         return FALSE;
@@ -108,10 +169,58 @@ void ReleaseTracks(void)
 
 BOOL Ps1FmvSubtitles_IsEnabled(void)
 {
-    return g_bPs1FmvSubtitles ? TRUE : FALSE;
+    // A locale with its own subtitle pictures always shows them.
+    return (g_bPs1FmvSubtitles || LocaleHasSubtitles()) ? TRUE : FALSE;
 }
 
-BOOL Ps1FmvSubtitles_Begin(int fmvId)
+// Port-only: the locale's own cue timing, data/jimaku.json:
+//   { "movies": [ { "frames": 3158, "tracks": [ [ [start, duration, line,
+//     lines, x, y], ... ], ... ] }, ... ] }
+// one entry per cut of the prologue (docs/LOCALIZATION.md), tracks in the order
+// of the built-in tables. Each release's subtitles have their own lines and
+// timing, and the censored prologue is 270 frames shorter than the uncut one.
+static std::vector<FmvSubtitleCue> s_localeCues[3];
+
+static void ApplyLocaleCues(int durationMs)
+{
+    char path[MAX_PATH];
+    JsonValue root;
+    if (Locale_FilePath("data/jimaku.json", path, sizeof(path)) == NULL ||
+        !Json_ParseFile(path, root)) {
+        return;
+    }
+    const std::vector<JsonValue>& movies = root["movies"].array;
+    const int frames = durationMs * kFps / 1000;
+    const JsonValue* best = NULL;
+    int bestOff = 0;
+    for (size_t i = 0; i < movies.size(); ++i) {
+        const int off = abs((int)movies[i]["frames"].number - frames);
+        if (best == NULL || off < bestOff) {
+            best = &movies[i];
+            bestOff = off;
+        }
+    }
+    if (best == NULL) return;
+    const JsonValue& tracks = (*best)["tracks"];
+    for (size_t t = 0; t < s_tracks.size() && t < 3 && t < tracks.array.size(); ++t) {
+        s_localeCues[t].clear();
+        const std::vector<JsonValue>& cues = tracks.array[t].array;
+        for (size_t i = 0; i < cues.size(); ++i) {
+            if (cues[i].array.size() != 6) continue;
+            FmvSubtitleCue c;
+            short* field[6] = { &c.startFrame, &c.duration, &c.line, &c.lines, &c.x, &c.y };
+            for (int k = 0; k < 6; ++k) *field[k] = (short)cues[i].array[k].number;
+            s_localeCues[t].push_back(c);
+        }
+        if (s_localeCues[t].empty()) continue;
+        s_tracks[t].cues = &s_localeCues[t][0];
+        s_tracks[t].cueCount = (short)s_localeCues[t].size();
+    }
+    dbg_printf("[subs] cues for the %d-frame prologue (this one has %d)\n",
+               (int)(*best)["frames"].number, frames);
+}
+
+BOOL Ps1FmvSubtitles_Begin(int fmvId, int durationMs)
 {
     Ps1FmvSubtitles_End();
     if (!Ps1FmvSubtitles_IsEnabled()) return FALSE;
@@ -144,6 +253,7 @@ BOOL Ps1FmvSubtitles_Begin(int fmvId)
         }
     }
 
+    ApplyLocaleCues(durationMs);
     s_track = 0;
     s_active = TRUE;
     return TRUE;

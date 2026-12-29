@@ -15,7 +15,7 @@
 
 namespace {
 
-// The marker the asset migrator puts in every WAV it writes: a RIFF chunk
+// The marker the Decomp Launcher puts in every WAV it writes: a RIFF chunk
 // "re1p" (4 bytes, value 1). Vorbis files carry RE1PS1=1 instead.
 const unsigned int kChunkFmt  = 0x20746D66;  // 'fmt '
 const unsigned int kChunkData = 0x61746164;  // 'data'

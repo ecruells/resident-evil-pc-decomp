@@ -27,7 +27,7 @@
 #include <unistd.h>   // access() - the silent-null-device check
 
 // Mixing rate: 22050 Hz like the Windows mastering voice, the rate of every
-// PC WAV; 44100 Hz when the tree carries the asset migrator's PS1 audio
+// PC WAV; 44100 Hz when the tree carries the Decomp Launcher's PS1 audio
 // (37.8/44.1 kHz files). Set in InitializeSoundSystem, after the config (and so
 // the tree) is known.
 static int s_outRate = 22050;
@@ -51,7 +51,7 @@ struct Bank {
     int      slot;
     int      status;           // 1 playing / 0 stopped
     double   pos;              // fractional frame index
-    // Port-added, the asset migrator's PS1 audio files only (AudioFile.h): the
+    // Port-added, the Decomp Launcher's PS1 audio files only (AudioFile.h): the
     // loop region in frames ([loopBegin, loopEnd), loopEnd 0 = loop the whole
     // buffer) and linear interpolation, which the nearest-frame stepping the
     // PC's 22 kHz files get would alias on 37.8 kHz material.
@@ -363,7 +363,7 @@ int DirectSound::CreateSound(const char* wavName)
     const char* actualPath = ResolveAssetRoot(wavName, resolved, sizeof(resolved));
 
     // Same loader as the Windows backend (system/AudioFile): the WAV, or the
-    // .ogg the asset migrator wrote in its place.
+    // .ogg the Decomp Launcher wrote in its place.
     char found[260];
     AudioFileData af;
     if (!AudioFile_Find(actualPath, found, sizeof(found)) || !AudioFile_Load(found, &af)) {

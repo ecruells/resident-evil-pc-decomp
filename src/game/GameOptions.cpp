@@ -12,11 +12,16 @@
 #include "../marni/MarniSound.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
 #include "../system/ConfigFile.h"
 #include "../system/HdTextures.h"
 #include "Bonus.h"
+#include "Font8U.h"
 #include "HdText.h"
+#include "LocaleText.h"
+#include "OptionsText.h"
 #include "OptionsMenu.h"            // options_render_entity
+#include "Outfits.h"
 #include "SFXIds.h"
 #include "saturn/SaturnBattle.h"
 #include "TitleMenuFont.h"
@@ -202,7 +207,13 @@ static int s_swallowInput = 0;        // ignore navigation until everything is r
 // and kept for the rest of the session, so re-opening the menu shows the choice.
 static int s_cfgInit = 0;
 static int s_cfgMode = GAME_MODE_OG;
+// The GAME page's language choice: the locale id, and whether it uses the
+// Japanese layout.
 static int s_cfgRegion = 0;
+static char s_cfgLocale[32] = "en_us";
+static const char* cfg_locale_id(void);
+static void cfg_locale_init(void);
+static int region_available(int jpn);
 static int s_cfgHd = 1;               // [Textures] HdTextures, also read at start-up
 static int s_restarting = 0;          // APPLY AND RESTART was confirmed
 
@@ -213,19 +224,102 @@ static int s_previewChar = -1;        // what the model on screen is
 static int s_previewOutfit = -1;
 static int s_previewWeaponItem = 0;   // item id held aimed, 0 = none
 static int s_previewReady = 0;
-static int s_previewDirty = 0;        // bonus.dat needs writing
+static int s_previewDirty = 0;        // a bonus switch or outfit changed
 
 // ---------------------------------------------------------------------------
 // Drawing
 // ---------------------------------------------------------------------------
 // The text is placed in 8-pixel cells; `anchor` says how the caller aligned it
 // (HD_TEXT_ANCHOR_*), which is what the smaller HD text is drawn towards.
+//
+// Every line goes through the locale's globals/options.json "menu" table
+// through opt_tr, which finds its key by the English wording (OptionsText.h): a
+// "%s" line by its argument, any other by its format string. A translated
+// format is used only when it has the same conversions in the same order, so a
+// slip in a locale file cannot read the wrong argument.
+static const char* opt_tr(const char* english)
+{
+    for (int i = 0; i < kOptionsTextCount; i++) {
+        if (strcmp(kOptionsText[i].text, english) == 0) {
+            return LocaleText_TranslateUtf8("options", "menu", kOptionsText[i].key, english);
+        }
+    }
+    return english;
+}
+
+static void opt_conversions(const char* f, char* out, size_t outSize)
+{
+    size_t n = 0;
+    for (; *f != '\0'; f++) {
+        if (*f != '%') continue;
+        f++;
+        if (*f == '%') continue;
+        while (*f != '\0' && strchr("-+ #0123456789.lh", *f) != NULL) f++;
+        if (*f == '\0') break;
+        if (n + 1 < outSize) out[n++] = *f;
+    }
+    out[n] = '\0';
+}
+
+static const char* opt_tr_format(const char* fmt)
+{
+    const char* tr = opt_tr(fmt);
+    if (tr == fmt) return fmt;
+    char a[32], b[32];
+    opt_conversions(fmt, a, sizeof(a));
+    opt_conversions(tr, b, sizeof(b));
+    return strcmp(a, b) == 0 ? tr : fmt;
+}
+
+// Characters of a UTF-8 line, one 8-pixel cell each.
+static int opt_cells(const char* utf8)
+{
+    int n = 0;
+    for (const unsigned char* p = (const unsigned char*)utf8; *p != 0; p++) {
+        if ((*p & 0xC0) != 0x80) n++;
+    }
+    return n;
+}
+
 static void opt_vtext(int anchor, int x, int y, unsigned char colour, const char* fmt,
                       va_list args)
 {
-    vsnprintf(PRINT_TEXT_BUFFER, sizeof(PRINT_TEXT_BUFFER), fmt, args);
+    // A translation with characters beyond ASCII is drawn as written, from the
+    // 8x8 Unicode font (Font8U.h); everything else goes through the original
+    // 8x8 sheet, folded to ASCII, as before.
+    // The caller placed the English line (x .. x + its length * 8); a
+    // right-aligned or centred translation keeps that end / centre.
+    int left = x;
+    {
+        char line[256];
+        if (strcmp(fmt, "%s") == 0) {
+            va_list copy;
+            va_copy(copy, args);
+            const char* s = va_arg(copy, const char*);
+            va_end(copy);
+            snprintf(line, sizeof(line), "%s", opt_tr(s));
+        } else {
+            va_list copy;
+            va_copy(copy, args);
+            vsnprintf(line, sizeof(line), opt_tr_format(fmt), copy);
+            va_end(copy);
+        }
+        char english[256];
+        va_list copy;
+        va_copy(copy, args);
+        vsnprintf(english, sizeof(english), fmt, copy);
+        va_end(copy);
+        const int shift = opt_cells(english) - opt_cells(line);
+        if (anchor == HD_TEXT_ANCHOR_RIGHT) left = x + shift * 8;
+        else if (anchor == HD_TEXT_ANCHOR_CENTRE) left = x + shift * 4;
+        if (Font8U_NeedsUnicode(line) && Font8U_Available()) {
+            PrintText8x8U((short)left, (short)y, colour, 0, line);
+            return;
+        }
+        LocaleText_FoldAscii(line, PRINT_TEXT_BUFFER, sizeof(PRINT_TEXT_BUFFER));
+    }
     HdText_SetPrint8x8Size(OPT_HD_TEXT_SIZE, anchor);
-    PrintText8x8((short)x, (short)y, colour, 0);
+    PrintText8x8((short)left, (short)y, colour, 0);
     HdText_SetPrint8x8Size(1.0f, HD_TEXT_ANCHOR_LEFT);
 }
 
@@ -274,7 +368,7 @@ static void opt_rect(int x, int y, int w, int h, unsigned char level, int blend)
 }
 
 // The menu's own sounds: sound\cursor / decide / cancel (.wav, or the .ogg the
-// migrator writes beside it), loaded when the state starts and freed when it
+// launcher writes beside it), loaded when the state starts and freed when it
 // ends. The call sites keep the title bank's ids (TYPE01 = move / change a
 // value, TYPE02 = confirm, CANCEL = back); this maps them to the three files.
 // A file that is missing leaves that sound on the title bank's own.
@@ -398,19 +492,23 @@ static void opt_draw_frame(const char* title)
 }
 
 // Help text: the 8x8 text is 36 cells wide inside the 288 px panel, so it is
-// wrapped on word boundaries, the last line sitting on OPT_HELP_Y.
+// wrapped on word boundaries, the last line sitting on OPT_HELP_Y. The text is
+// translated whole, then wrapped: its lines break where the language's do.
 static void opt_draw_help(const char* help)
 {
     if (help == NULL) return;
-    char lines[4][40];
+    help = opt_tr(help);
+    char lines[4][36 * 3 + 1];
     int n = 0;
     while (*help != '\0' && n < 4) {
-        int len = (int)strlen(help);
-        if (len > 36) {
-            len = 36;
-            while (len > 0 && help[len] != ' ') len--;
-            if (len == 0) len = 36;
+        // `len` bytes hold the first 36 characters, or up to the last blank.
+        int len = 0, blank = 0;
+        for (int cells = 0; help[len] != '\0' && cells < 36; cells++) {
+            if (help[len] == ' ') blank = len;
+            do len++; while (((unsigned char)help[len] & 0xC0) == 0x80);
         }
+        if (help[len] != '\0' && help[len] != ' ' && blank > 0) len = blank;
+        if (len > (int)sizeof(lines[0]) - 1) len = (int)sizeof(lines[0]) - 1;
         memcpy(lines[n], help, len);
         lines[n][len] = '\0';
         n++;
@@ -438,12 +536,13 @@ static void opt_draw_rows_at(int cursor, int width, int top)
         }
         opt_text(OPT_ROW_X, y, colour, "%s", r->label);
         if (r->value[0] != '\0') {
-            const int len = (int)strlen(r->value);
+            const char* value = opt_tr(r->value);
+            const int len = opt_cells(value);
             const int right = OPT_ROW_X + width;
             if (r->arrows && r->enabled && i == cursor) {
-                opt_text_right(right - (len + 4) * 8, y, colour, "< %s >", r->value);
+                opt_text_right(right - (len + 4) * 8, y, colour, "< %s >", value);
             } else {
-                opt_text_right(right - (len + 2) * 8, y, colour, "%s", r->value);
+                opt_text_right(right - (len + 2) * 8, y, colour, "%s", value);
             }
         }
     }
@@ -486,7 +585,7 @@ static void page_root(unsigned int nav)
     opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC");
     opt_row("INPUT",   "KEYBOARD AND GAMEPAD CONTROLS");
     opt_row("AUDIO",   "OUTPUT, VOLUMES, DUAL SHOCK MUSIC");
-    opt_row("GAME",    "GAME MODE, REGION AND RULES");
+    opt_row("GAME",    "GAME MODE, LANGUAGE AND RULES");
     opt_row("BONUS",   "OUTFITS AND BONUS WEAPONS");
     opt_row("EXIT GAME", "QUIT TO THE DESKTOP");
     opt_row("BACK",    "RETURN TO THE TITLE SCREEN");
@@ -509,7 +608,7 @@ static void page_root(unsigned int nav)
                 // Same as leaving the menu: what the pages changed goes to
                 // disk first, since the exit-time save does not write mode
                 // or region.
-                ConfigFile_SaveGameSettings(s_cfgMode, s_cfgRegion);
+                ConfigFile_SaveGameSettings(s_cfgMode, cfg_locale_id());
                 if (s_previewDirty) bonus_save();
                 s_quitting = 1;
                 opt_sfx(SFX_TITLE_TYPE02);
@@ -543,9 +642,9 @@ static void page_root(unsigned int nav)
         opt_rect(OPT_ROW_X - 4, y - 4, 288 + 8, 40, 0x30, 40);
         opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "EXIT TO THE DESKTOP?");
         opt_text(OPT_ROW_X + 8,   y + 16, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 1 ? "> NO" : "  NO");
+                 "%s%s", s_confirmQuit == 1 ? "> " : "  ", opt_tr("NO"));
         opt_text(OPT_ROW_X + 80,  y + 16, s_confirmQuit == 2 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 2 ? "> YES" : "  YES");
+                 "%s%s", s_confirmQuit == 2 ? "> " : "  ", opt_tr("YES"));
     }
 }
 
@@ -581,8 +680,9 @@ static void ingame_draw_session_info(void)
     char value[40];
 
     opt_rect(OPT_ROW_X - 4, y - 6, 288 + 8, 1, 0x40, 60);
+    const int li = Locale_IndexOf(Locale_Id());
     snprintf(value, sizeof(value), "%s (%s)", ingame_mode_name(),
-             GetAssetVersion() ? "JPN" : "USA");
+             li >= 0 ? Locale_NameAt(li) : (Locale_IsJapanese() ? "JAPANESE" : "ENGLISH"));
     opt_text(OPT_ROW_X, y, COL_DISABLED, "PLAYING");
     opt_text_right(right - ((int)strlen(value) + 2) * 8, y, COL_NORMAL, "%s", value);
 
@@ -652,9 +752,9 @@ static void page_root_ingame(unsigned int nav)
         opt_rect(OPT_ROW_X - 4, y - 4, 288 + 8, 40, 0x30, 40);
         opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "RETURN TO THE TITLE SCREEN?");
         opt_text(OPT_ROW_X + 8,   y + 16, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 1 ? "> NO" : "  NO");
+                 "%s%s", s_confirmQuit == 1 ? "> " : "  ", opt_tr("NO"));
         opt_text(OPT_ROW_X + 80,  y + 16, s_confirmQuit == 2 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 2 ? "> YES" : "  YES");
+                 "%s%s", s_confirmQuit == 2 ? "> " : "  ", opt_tr("YES"));
     }
 }
 
@@ -1140,11 +1240,14 @@ static void page_input(unsigned int nav)
 // ---------------------------------------------------------------------------
 // AUDIO (port-added: the Director's Cut - Dual Shock Ver. options screen's
 // STEREO / MONAURAL, the music and sound volumes, and the Dual Shock Ver.'s
-// soundtrack and movies, which the asset migrator imports from that disc)
+// soundtrack and movies, which the Decomp Launcher imports from that disc)
 // ---------------------------------------------------------------------------
-static int dualshock_music_available(void)
+static int soundtrack_available(int soundtrack)
 {
-    return AssetBaseHasFile(-1, "Sound/DUALSHOCK/AUDIO.TXT");
+    if (soundtrack == SOUNDTRACK_ORIGINAL) return 1;
+    char list[64];
+    snprintf(list, sizeof(list), "Sound/alt/%s/AUDIO.TXT", g_soundtrackNames[soundtrack]);
+    return AssetBaseHasFile(-1, list);
 }
 
 static int dualshock_movies_available(void)
@@ -1155,7 +1258,8 @@ static int dualshock_movies_available(void)
 static void audio_apply(void)
 {
     Sound_ApplyMix();
-    SetAssetDualShock(g_bDualShockMusic ? 1 : 0, g_bDualShockMovies ? 1 : 0);
+    SetAssetAlternates(g_iSoundtrack != SOUNDTRACK_ORIGINAL ? g_soundtrackNames[g_iSoundtrack] : "",
+                       g_bDualShockMovies ? 1 : 0);
 }
 
 static void page_audio(unsigned int nav)
@@ -1174,15 +1278,18 @@ static void page_audio(unsigned int nav)
     snprintf(buf, sizeof(buf), "%d", g_iSeVolume);
     opt_row_value(r, buf, 1);
 
-    const int music = dualshock_music_available();
-    r = opt_row("DUAL SHOCK MUSIC", music ? "THE DUAL SHOCK VER. SOUNDTRACK"
-                                          : "IMPORT THE DUAL SHOCK DISC (ASSET MIGRATOR, DC TAB)");
-    opt_row_value(r, g_bDualShockMusic ? "ON" : "OFF", 1);
-    r->enabled = music || g_bDualShockMusic;
+    static const char* const kSoundtrackLabel[SOUNDTRACK_COUNT] = { "ORIGINAL", "DUAL SHOCK",
+                                                                    "SATURN" };
+    int music = g_iSoundtrack != SOUNDTRACK_ORIGINAL;
+    for (int i = 1; i < SOUNDTRACK_COUNT; i++) music |= soundtrack_available(i);
+    r = opt_row("SOUNDTRACK", music ? "THE MUSIC OF ANOTHER RELEASE"
+                                    : "INSTALL ANOTHER SOUNDTRACK WITH THE LAUNCHER");
+    opt_row_value(r, kSoundtrackLabel[g_iSoundtrack], 1);
+    r->enabled = music;
 
     const int movies = dualshock_movies_available();
     r = opt_row("DUAL SHOCK MOVIES", movies ? "THE DUAL SHOCK VER. MOVIES, WITH ITS SCORE"
-                                            : "IMPORT THE DUAL SHOCK MOVIES (ASSET MIGRATOR)");
+                                            : "INSTALL THE DUAL SHOCK MOVIES (LAUNCHER)");
     opt_row_value(r, g_bDualShockMovies ? "ON" : "OFF", 1);
     r->enabled = movies || g_bDualShockMovies;
 
@@ -1210,8 +1317,11 @@ static void page_audio(unsigned int nav)
         }
         break;
     case 3:
-        if (toggle && (music || g_bDualShockMusic)) {
-            g_bDualShockMusic = !g_bDualShockMusic;
+        if (toggle && music) {
+            const int dir = step < 0 ? SOUNDTRACK_COUNT - 1 : 1;
+            do {
+                g_iSoundtrack = (g_iSoundtrack + dir) % SOUNDTRACK_COUNT;
+            } while (!soundtrack_available(g_iSoundtrack));
             audio_apply();
             opt_sfx(SFX_TITLE_TYPE01);
         }
@@ -1236,16 +1346,62 @@ static void page_audio(unsigned int nav)
 // ---------------------------------------------------------------------------
 // GAME
 // ---------------------------------------------------------------------------
-// A probe against the tree of region `jpn`, whatever is running: the overlay
-// folder depends on the region too (SATURN vs SATURN_JPN, AssetPath.cpp).
+// A probe against what language `jpn` would run on, whatever is running:
+// AssetBaseHasFile picks that language's tree.
 static int probe_in_region(int jpn, const char* overlay, const char* rel)
 {
-    const int running = GetAssetVersion();
-    if (running != jpn) SetAssetVersion(jpn ? "JPN" : "USA");
+    const int running = Locale_IsJapanese();
+    char saved[32];
+    snprintf(saved, sizeof(saved), "%s", Locale_Id());
+    if (running != jpn) Locale_Set(jpn ? "ja_jp" : "en_us");
     const int present = (overlay != NULL) ? AssetOverlayHasFile(overlay, rel)
                                           : AssetBaseHasFile(jpn, rel);
-    if (running != jpn) SetAssetVersion(running ? "JPN" : "USA");
+    if (running != jpn) Locale_Set(saved);
     return present;
+}
+
+// The locale id the GAME page writes for its language choice: the one running
+// when the choice is unchanged (a BIO tree may run any locale it carries).
+static const char* cfg_locale_id(void)
+{
+    return s_cfgLocale;
+}
+
+static void cfg_locale_set(const char* id)
+{
+    snprintf(s_cfgLocale, sizeof(s_cfgLocale), "%s", id);
+    s_cfgRegion = Locale_IdIsJapanese(id) ? 1 : 0;
+}
+
+static void cfg_locale_init(void)
+{
+    cfg_locale_set(Locale_Id());
+}
+
+// The label of the language picked on the GAME page.
+static const char* cfg_locale_name(void)
+{
+    const int i = Locale_IndexOf(s_cfgLocale);
+    if (i >= 0) return Locale_NameAt(i);
+    return s_cfgRegion ? "JAPANESE" : "ENGLISH";
+}
+
+// Step the GAME page's language. A BIO tree runs every locale it lists; a
+// USA / JPN tree runs only its own, so there the choice is the other PC tree
+// (the stock English / Japanese switch). Returns 0 when nothing else is there.
+static int cfg_locale_step(int d)
+{
+    if (GetAssetTree() != ASSET_TREE_BIO) {
+        if (!region_available(!s_cfgRegion)) return 0;
+        cfg_locale_set(s_cfgRegion ? "en_us" : "ja_jp");
+        return 1;
+    }
+    const int n = Locale_Count();
+    if (n < 2) return 0;
+    int i = Locale_IndexOf(s_cfgLocale);
+    i = (i < 0) ? 0 : (i + n + d) % n;
+    cfg_locale_set(Locale_IdAt(i));
+    return 1;
 }
 
 static int region_available(int jpn)
@@ -1292,14 +1448,14 @@ static void page_game(unsigned int nav)
     if (s_restarting) nav = 0;
 
     s_rowCount = 0;
-    const int restart = (s_cfgMode != g_GameMode) || (s_cfgRegion != GetAssetVersion()) ||
+    const int restart = (s_cfgMode != g_GameMode) || (strcmp(s_cfgLocale, Locale_Id()) != 0) ||
                         (s_cfgHd != (HdTextures_ReplaceEnabled() ? 1 : 0));
 
     OptRow* r = opt_row("GAME MODE", "WHICH RELEASE TO PLAY. NEEDS RESTART");
     opt_row_value(r, mode_label(s_cfgMode), 1);
 
-    r = opt_row("REGION", "USA OR JAPAN ASSETS. NEEDS A RESTART");
-    opt_row_value(r, s_cfgRegion ? "JAPAN" : "USA", 1);
+    r = opt_row("LANGUAGE", "TEXT LANGUAGE. NEEDS A RESTART");
+    opt_row_value(r, cfg_locale_name(), 1);
 
     const int creditsOk = ps1_credits_available();
     r = opt_row("PS1 ENDING CREDITS", g_bDcMode ? "ALWAYS ON IN THE DIRECTOR'S CUT"
@@ -1330,7 +1486,7 @@ static void page_game(unsigned int nav)
     opt_row_value(r, s_cfgHd ? "ON" : "OFF", 1);
 
     r = opt_row("APPLY AND RESTART", restart ? "RESTART THE GAME NOW WITH THE NEW SETTINGS"
-                                             : "MODE, REGION AND HD MODE ARE UNCHANGED");
+                                             : "MODE, LANGUAGE AND HD MODE ARE UNCHANGED");
     r->enabled = restart;
     opt_row("BACK", NULL);
 
@@ -1357,8 +1513,7 @@ static void page_game(unsigned int nav)
             break;
         }
         case 1:
-            if (region_available(!s_cfgRegion)) {
-                s_cfgRegion = !s_cfgRegion;
+            if (cfg_locale_step((step != 0) ? step : 1)) {
                 // The mode's overlay may not exist for the other region.
                 if (!mode_available(s_cfgMode, s_cfgRegion)) s_cfgMode = GAME_MODE_OG;
                 opt_sfx(SFX_TITLE_TYPE01);
@@ -1381,7 +1536,7 @@ static void page_game(unsigned int nav)
             // restart is asked for: the exit-time save does not write the
             // mode or the region (ConfigFile.h).
             if ((nav & NAV_CONFIRM) && !s_restarting) {
-                ConfigFile_SaveGameSettings(s_cfgMode, s_cfgRegion);
+                ConfigFile_SaveGameSettings(s_cfgMode, cfg_locale_id());
                 if (s_previewDirty) bonus_save();
                 s_restarting = 1;
                 opt_sfx(SFX_TITLE_TYPE02);
@@ -1407,15 +1562,15 @@ static void page_game(unsigned int nav)
 // ---------------------------------------------------------------------------
 // BONUS
 // ---------------------------------------------------------------------------
-static const unsigned char kCharModelId[BONUS_CHAR_COUNT] = { CHAR_CHRIS, CHAR_JILL, CHAR_REBECCA };
+static const unsigned char kCharModelId[OUTFIT_CHAR_COUNT] = { CHAR_CHRIS, CHAR_JILL, CHAR_REBECCA };
 
 // Who is shown aiming each bonus weapon, and the item id they hold (the same
 // items bonus_grant_start_weapons gives).
 static const int kWeaponOwner[BONUS_WEAPON_COUNT] = {
-    BONUS_CHAR_CHRIS,   // rocket launcher
-    BONUS_CHAR_JILL,    // Colt Python
-    BONUS_CHAR_JILL,    // Ingram
-    BONUS_CHAR_CHRIS,   // Minimi
+    OUTFIT_CHAR_CHRIS,   // rocket launcher
+    OUTFIT_CHAR_JILL,    // Colt Python
+    OUTFIT_CHAR_JILL,    // Ingram
+    OUTFIT_CHAR_CHRIS,   // Minimi
 };
 static const int kWeaponItem[BONUS_WEAPON_COUNT] = {
     ITEM_ROCKET_LAUNCHER, ITEM_COLT_PYTHON_MAG, ITEM_INGRAM, ITEM_MINIMI,
@@ -1471,7 +1626,7 @@ static void preview_scene_setup(void)
 
 // Load `character` wearing `outfit` into the player entity. The same call the
 // game makes when it starts (SetupCharacterData, 0x00494fc0), with the outfit
-// forced through Bonus.cpp's preview override instead of the saved choice.
+// forced through Outfits.cpp's preview override instead of the saved choice.
 // `weaponItem` is an item id to hold aimed (0 = empty-handed, standing).
 static void preview_load(int character, int outfit, int weaponItem)
 {
@@ -1485,9 +1640,9 @@ static void preview_load(int character, int outfit, int weaponItem)
     g_EquippedItemId = weaponItem != 0 ? 1 : 0;
     if (weaponItem != 0) g_itemboxSlots[48].Id = (unsigned char)weaponItem;
     g_playerEntity.id = kCharModelId[character];
-    bonus_preview_outfit(outfit);
+    outfit_preview(outfit);
     SetupCharacterData();
-    bonus_preview_outfit(-1);
+    outfit_preview(-1);
     g_itemboxSlots[48].Id = savedSlotId;
     g_EquippedItemId = savedEquipped;
 
@@ -1550,30 +1705,68 @@ static void preview_draw(void)
 
 static int outfit_step(int character, int outfit, int d)
 {
-    for (int i = 0; i < BONUS_OUTFIT_COUNT; i++) {
-        outfit = (outfit + BONUS_OUTFIT_COUNT + d) % BONUS_OUTFIT_COUNT;
-        if (bonus_outfit_available(character, outfit)) return outfit;
+    const int n = outfit_count(character);
+    for (int i = 0; i < n; i++) {
+        outfit = (outfit + n + d) % n;
+        if (outfit_unlocked(character, outfit)) return outfit;
     }
-    return BONUS_OUTFIT_DEFAULT;
+    return OUTFIT_DEFAULT;
 }
 
 static int outfit_choices(int character)
 {
     int n = 0;
-    for (int o = 0; o < BONUS_OUTFIT_COUNT; o++) {
-        if (bonus_outfit_available(character, o)) n++;
+    for (int o = 0; o < outfit_count(character); o++) {
+        if (outfit_unlocked(character, o)) n++;
     }
     return n;
+}
+
+// `text` in at most `cells` characters, UTF-8 sequences kept whole.
+static void opt_clip(const char* text, int cells, char* out, size_t outSize)
+{
+    size_t n = 0;
+    int used = 0;
+    while (text[n] != '\0' && n + 1 < outSize) {
+        if ((text[n] & 0xC0) != 0x80 && used++ == cells) break;
+        n++;
+    }
+    while (text[n] != '\0' && n > 0 && (text[n] & 0xC0) == 0x80) n--;
+    memcpy(out, text, n);
+    out[n] = '\0';
+}
+
+// An outfit's name under the preview, on two lines when it needs them.
+static void draw_preview_label(const char* text)
+{
+    const int cells = 14;       // the panel right of the rule
+    char line[2][64];
+    const char* rest = text;
+    line[1][0] = '\0';
+    opt_clip(text, cells, line[0], sizeof(line[0]));
+    if (strlen(line[0]) < strlen(text)) {
+        char* space = strrchr(line[0], ' ');
+        if (text[strlen(line[0])] != ' ' && space != NULL) *space = '\0';
+        rest = text + strlen(line[0]);
+        while (*rest == ' ') rest++;
+        opt_clip(rest, cells, line[1], sizeof(line[1]));
+    }
+    for (int i = 0; i < 2; i++) {
+        opt_text_centre(PREVIEW_CENTER_X - opt_cells(line[i]) * 4, 200 + i * 9, COL_DISABLED,
+                        "%s", line[i]);
+    }
 }
 
 static void page_bonus(unsigned int nav)
 {
     s_rowCount = 0;
-    for (int c = 0; c < BONUS_CHAR_COUNT; c++) {
+    for (int c = 0; c < OUTFIT_CHAR_COUNT; c++) {
         const int choices = outfit_choices(c);
-        OptRow* r = opt_row(bonus_character_name(c), choices > 1 ? NULL
+        OptRow* r = opt_row(outfit_character_name(c), choices > 1 ? NULL
                                                         : "NO OTHER OUTFIT UNLOCKED YET");
-        opt_row_value(r, bonus_outfit_name(bonus_outfit_get(c)), choices > 1);
+        char name[sizeof(r->value)];
+        opt_clip(outfit_short_name(c, outfit_get(c)), 11, name, sizeof(name));
+        opt_row_value(r, name, choices > 1);
     }
     s_bonusWeaponCount = 0;
     for (int w = 0; w < BONUS_WEAPON_COUNT; w++) {
@@ -1590,12 +1783,12 @@ static void page_bonus(unsigned int nav)
 
     const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
     const int toggle = step != 0 || (nav & NAV_CONFIRM) != 0;
-    if (*cursor < BONUS_CHAR_COUNT) {
+    if (*cursor < OUTFIT_CHAR_COUNT) {
         if (toggle && s_rows[*cursor].arrows) {
-            const int now = bonus_outfit_get(*cursor);
+            const int now = outfit_get(*cursor);
             const int next = outfit_step(*cursor, now, step != 0 ? step : 1);
             if (next != now) {
-                bonus_outfit_set(*cursor, next);
+                outfit_set(*cursor, next);
                 s_previewDirty = 1;
                 opt_sfx(SFX_TITLE_TYPE01);
             }
@@ -1604,7 +1797,7 @@ static void page_bonus(unsigned int nav)
         }
     } else if (*cursor < backRow) {
         if (toggle) {
-            const int w = s_bonusWeapons[*cursor - BONUS_CHAR_COUNT];
+            const int w = s_bonusWeapons[*cursor - OUTFIT_CHAR_COUNT];
             bonus_weapon_set_enabled(w, !bonus_weapon_enabled(w));
             s_previewDirty = 1;
             opt_sfx(SFX_TITLE_TYPE01);
@@ -1617,15 +1810,15 @@ static void page_bonus(unsigned int nav)
 
     // The model beside the list: the character the cursor is on, in the outfit
     // chosen for them. On a weapon row the last one shown stays.
-    if (*cursor < BONUS_CHAR_COUNT) {
-        preview_load(*cursor, bonus_outfit_get(*cursor), 0);
+    if (*cursor < OUTFIT_CHAR_COUNT) {
+        preview_load(*cursor, outfit_get(*cursor), 0);
     } else if (*cursor < backRow) {
         // A weapon row: its owner, in their chosen outfit, aiming it.
-        const int w = s_bonusWeapons[*cursor - BONUS_CHAR_COUNT];
+        const int w = s_bonusWeapons[*cursor - OUTFIT_CHAR_COUNT];
         const int who = kWeaponOwner[w];
-        preview_load(who, bonus_outfit_get(who), kWeaponItem[w]);
+        preview_load(who, outfit_get(who), kWeaponItem[w]);
     } else if (!s_previewReady) {
-        preview_load(BONUS_CHAR_CHRIS, bonus_outfit_get(BONUS_CHAR_CHRIS), 0);
+        preview_load(OUTFIT_CHAR_CHRIS, outfit_get(OUTFIT_CHAR_CHRIS), 0);
     }
 
     opt_draw_frame("OPTIONS - BONUS");
@@ -1637,13 +1830,13 @@ static void page_bonus(unsigned int nav)
                  "NO WEAPON UNLOCKED YET");
     }
     if (s_previewChar >= 0) {
-        const char* who = bonus_character_name(s_previewChar);
-        const char* what = bonus_outfit_name(s_previewOutfit);
-        if (s_previewWeaponItem != 0 && *cursor >= BONUS_CHAR_COUNT && *cursor < backRow) {
-            what = bonus_weapon_name(s_bonusWeapons[*cursor - BONUS_CHAR_COUNT]);
+        const char* who = outfit_character_name(s_previewChar);
+        const char* what = outfit_name(s_previewChar, s_previewOutfit);
+        if (s_previewWeaponItem != 0 && *cursor >= OUTFIT_CHAR_COUNT && *cursor < backRow) {
+            what = bonus_weapon_name(s_bonusWeapons[*cursor - OUTFIT_CHAR_COUNT]);
         }
         opt_text_centre(PREVIEW_CENTER_X - (int)strlen(who) * 4, 30, COL_NORMAL, "%s", who);
-        opt_text_centre(PREVIEW_CENTER_X - (int)strlen(what) * 4, 202, COL_DISABLED, "%s", what);
+        draw_preview_label(opt_tr(what));
     }
     preview_draw();
 }
@@ -1664,11 +1857,11 @@ void game_options_state(void)
     CenterScreenOrigin();
 
     bonus_load();
-    bonus_refresh();
+    outfits_refresh();
     if (!s_cfgInit) {
         s_cfgInit = 1;
         s_cfgMode = g_GameMode;
-        s_cfgRegion = GetAssetVersion();
+        cfg_locale_init();
         s_cfgHd = HdTextures_ReplaceEnabled() ? 1 : 0;
     }
     display_build_resolutions();
@@ -1714,9 +1907,9 @@ void game_options_state(void)
     bgm_stop_group();
     opt_sfx_free();
     display_apply();
-    ConfigFile_SaveGameSettings(s_cfgMode, s_cfgRegion);
+    ConfigFile_SaveGameSettings(s_cfgMode, cfg_locale_id());
     if (s_previewDirty) bonus_save();
-    bonus_preview_outfit(-1);
+    outfit_preview(-1);
 
     // The title rebuilds its menu on entry; its EXTRA row depends on the
     // Battle Game toggle just edited.
@@ -1756,7 +1949,7 @@ void ingame_options_menu(void)
     if (!s_cfgInit) {
         s_cfgInit = 1;
         s_cfgMode = g_GameMode;
-        s_cfgRegion = GetAssetVersion();
+        cfg_locale_init();
         s_cfgHd = HdTextures_ReplaceEnabled() ? 1 : 0;
     }
     display_build_resolutions();

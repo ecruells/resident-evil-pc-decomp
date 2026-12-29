@@ -4,6 +4,7 @@
 #include "HdTextures.h"
 
 #include "AssetPath.h"
+#include "Locale.h"
 #include "HdTextureHash.h"
 #include "PngImage.h"
 #include "WebpImage.h"
@@ -27,6 +28,10 @@
 namespace {
 
 const char* const kFolder = "HD";
+
+// Whether the active locale has picture folders (defined with the locale
+// lookup, further down).
+bool LocalePictures(void);
 
 bool s_replace = true;
 bool s_dump = false;
@@ -340,7 +345,8 @@ bool HdTextures_ReplaceEnabled(void)
 
 bool HdTextures_Active(void)
 {
-    return s_active;
+    // A locale with pictures needs the uploads named too (LocalePictures).
+    return s_active || LocalePictures();
 }
 
 void HdTextures_HashName(int width, int height, const void* rgba, char* out)
@@ -558,8 +564,212 @@ bool FileThere(const char* path)
 // "JPN/...") stands in: a mode only ships the HD art that differs, and the
 // rest is the base game's, so the screen would otherwise drop to the low-res
 // original while the base HD pack sits unused.
-bool NamedPath(const char* key, char* out, size_t outSize, const char* ext = ".webp")
+// "HD/<tree><tail><ext>" into `out` when that file exists.
+bool TryTree(const char* tree, const char* tail, const char* ext, char* out, size_t outSize)
 {
+    char baseRel[260];
+    char basePath[300];
+    char baseNorm[300];
+    if (snprintf(baseRel, sizeof(baseRel), "%s%s%s", tree, tail, ext) >= (int)sizeof(baseRel) ||
+        AssetSiblingPath(kFolder, baseRel, basePath, sizeof(basePath)) == NULL) {
+        return false;
+    }
+    plat_normalize_path(basePath, baseNorm, sizeof(baseNorm));
+    if (!FileThere(baseNorm) || strlen(baseNorm) >= outSize) return false;
+    memcpy(out, baseNorm, strlen(baseNorm) + 1);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Locale pictures (docs/LOCALIZATION.md, phase 3)
+//
+// The pictures that carry text are the language's, not the tree's: a named
+// upload of a base-tree file is looked up in the active locale first.
+//
+//   <TREE>/Data/<name>               locales/<id>/data/<name>.webp
+//                                    (fontus / FONT -> data/font.webp)
+//   <TREE>/Item_m2/MAP<..>           locales/<id>/maps/MAP<..>.webp
+//   <TREE>/Item_m2/FILEM_<x>0/<NN>   locales/<id>/files/FILEM_<x>0<N>.webp
+//                                    (the page number, no padding)
+//   <TREE>/Item_m2/FILE<..>          locales/<id>/files/FILE<..>.webp
+//   <TREE>/Item_m2/TEXTM_<..>        locales/<id>/files/TEXTM_<..>.webp
+//
+// HD art for a locale's picture sits in HD/<TREE>/locales/<id>/<same path>
+// (or HD/locales/<id>/<same path>). With HD on, a picture the locale has no HD
+// art for is the tree's HD one; the locale's SD picture comes last (NamedPath).
+// Mode keys
+// (DC/..., SATURN/...) are a mode's own art and are left alone. The locale
+// pictures apply with the HD folder absent or HD textures switched off: they
+// are content, not an enhancement.
+// ---------------------------------------------------------------------------
+std::string s_localePicsId;
+int s_localePics = 0;   // 1 = the locale has a picture folder, -1 = none
+
+void IgnoreEntry(const char*, BOOL, void*) {}
+
+// The HD folder of the active locale, relative to HD/: `which` 0 is
+// HD/<TREE>/locales/<id> (the tree's own layout, mirrored), 1 is
+// HD/locales/<id>.
+bool LocaleHdRel(int which, char* out, size_t outSize)
+{
+    const int n = which == 0
+        ? snprintf(out, outSize, "%s/locales/%s", GetAssetTreeName(), Locale_Id())
+        : snprintf(out, outSize, "locales/%s", Locale_Id());
+    return n > 0 && n < (int)outSize;
+}
+
+bool LocaleHdFolderThere(void)
+{
+    if (!s_replace || !FolderPresent()) return false;
+    for (int which = 0; which < 2; which++) {
+        char rel[260];
+        char path[300];
+        char norm[300];
+        if (LocaleHdRel(which, rel, sizeof(rel)) &&
+            AssetSiblingPath(kFolder, rel, path, sizeof(path)) != NULL &&
+            plat_dir_list(plat_normalize_path(path, norm, sizeof(norm)), IgnoreEntry, NULL)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LocalePictures(void)
+{
+    const char* id = Locale_Id();
+    if (id == NULL || id[0] == '\0') return false;
+    if (s_localePics == 0 || s_localePicsId != id) {
+        s_localePicsId = id;
+        s_localePics = (Locale_HasFolder("data") || Locale_HasFolder("maps") ||
+                        Locale_HasFolder("files") || LocaleHdFolderThere()) ? 1 : -1;
+        if (s_localePics > 0) dbg_printf("[locale] %s has pictures\n", id);
+    }
+    return s_localePics > 0;
+}
+
+bool StartsWithNoCase(const std::string& s, const char* prefix)
+{
+    const size_t n = strlen(prefix);
+    return s.size() >= n && _strnicmp(s.c_str(), prefix, n) == 0;
+}
+
+// The locale-relative path (no extension) a key's picture would have, or false.
+bool LocaleRelForKey(const char* key, std::string* rel)
+{
+    if (key == NULL || strchr(key, '@') != NULL) return false;
+    const char* slash = strchr(key, '/');
+    if (slash == NULL) return false;
+    const std::string tail(slash + 1);
+    if (!AssetKeyIsBaseTree(key)) {
+        // A mode's own art is the mode's, except the few files a mode adds
+        // that are nothing but language: the Battle Game's font / prompt page
+        // and its item labels (SATURN, SaturnBattle.cpp), and the Dual Shock
+        // content warning (DC).
+        static const char* const kModeText[] = {
+            "data/battle", "data/wapon3", "data/gwarnin1",
+        };
+        bool text = false;
+        for (size_t i = 0; i < sizeof(kModeText) / sizeof(kModeText[0]); i++) {
+            if (_stricmp(tail.c_str(), kModeText[i]) == 0) text = true;
+        }
+        if (!text) return false;
+    }
+    if (StartsWithNoCase(tail, "data/")) {
+        std::string name = tail.substr(5);
+        if (_stricmp(name.c_str(), "fontus") == 0 || _stricmp(name.c_str(), "font") == 0) {
+            name = "font";
+        }
+        *rel = "data/" + name;
+        return !name.empty();
+    }
+    if (!StartsWithNoCase(tail, "item_m2/")) return false;
+    const std::string name = tail.substr(8);
+    if (StartsWithNoCase(name, "map")) {
+        *rel = "maps/" + name;
+        return true;
+    }
+    if (StartsWithNoCase(name, "filem_")) {
+        const size_t slash = name.find('/');
+        if (slash == std::string::npos) return false;
+        char page[16];
+        snprintf(page, sizeof(page), "%d", atoi(name.c_str() + slash + 1));
+        *rel = "files/" + name.substr(0, slash) + page;
+        return true;
+    }
+    // FILEI<..>: the Japanese reader's backdrops; TEXTM_<..>: its text pages,
+    // the document itself (MainMenu.cpp, g_jpnTextmNames).
+    if ((StartsWithNoCase(name, "file") || StartsWithNoCase(name, "textm")) &&
+        name.find('/') == std::string::npos) {
+        *rel = "files/" + name;
+        return true;
+    }
+    return false;
+}
+
+// The extensions a locale can supply for a named file: its pictures, and the
+// HD text's typefaces (HdText.cpp: "<font>.ttf" for the 8x8 font and the
+// title, "<font>_14.ttf" for the 8x14 one). A script the default faces lack
+// (Cyrillic, Greek, Hangul, Han...) needs the locale's own face.
+bool LocaleExt(const char* ext)
+{
+    return _stricmp(ext, ".webp") == 0 || _stricmp(ext, ".ttf") == 0 ||
+           _stricmp(ext, "_14.ttf") == 0;
+}
+
+// "<locale id>|<key>" -> whether the locale's own file is the picture the tree
+// has (HdTextures_NoteLocalePicture). Game thread only.
+std::unordered_map<std::string, bool> s_localeSame;
+
+std::string LocaleSameKey(const char* key)
+{
+    return std::string(Locale_Id()) + "|" + key;
+}
+
+// HD art for the locale: "HD/<TREE>/locales/<id>/<rel><ext>", else
+// "HD/locales/<id>/<rel><ext>". True with an existing file's path in `out`.
+bool LocaleHdPath(const std::string& rel, const char* ext, char* out, size_t outSize)
+{
+    if (!s_replace || !FolderPresent()) return false;
+    for (int which = 0; which < 2; which++) {
+        char dir[260];
+        char hdRel[300];
+        char path[340];
+        if (LocaleHdRel(which, dir, sizeof(dir)) &&
+            snprintf(hdRel, sizeof(hdRel), "%s/%s%s", dir, rel.c_str(), ext) < (int)sizeof(hdRel) &&
+            AssetSiblingPath(kFolder, hdRel, path, sizeof(path)) != NULL) {
+            plat_normalize_path(path, out, outSize);
+            if (FileThere(out)) return true;
+        }
+    }
+    return false;
+}
+
+// The locale's own (SD) file. A picture that is the tree's own is passed over
+// (HdTextures_NoteLocalePicture).
+bool LocaleOwnPath(const char* key, const std::string& rel, const char* ext,
+                   char* out, size_t outSize)
+{
+    if (_stricmp(ext, ".webp") == 0) {
+        std::unordered_map<std::string, bool>::const_iterator it =
+            s_localeSame.find(LocaleSameKey(key));
+        if (it != s_localeSame.end() && it->second) return false;
+    }
+    return Locale_FilePath((rel + ext).c_str(), out, outSize) != NULL;
+}
+
+// Whether a named upload is looked up at all: the HD folder, or a locale with
+// pictures.
+bool NamedLookupOn(void)
+{
+    return (s_replace && FolderPresent()) || LocalePictures();
+}
+
+// The tree's HD art for `key`: "HD/<key><ext>", else what may stand in for it.
+// True with an existing file's path in `out`.
+bool TreeHdPath(const char* key, const char* ext, char* out, size_t outSize)
+{
+    if (!s_replace || !FolderPresent()) return false;
+
     char rel[260];
     char path[300];
     if (snprintf(rel, sizeof(rel), "%s%s", key, ext) >= (int)sizeof(rel) ||
@@ -567,32 +777,39 @@ bool NamedPath(const char* key, char* out, size_t outSize, const char* ext = ".w
         return false;
     }
     plat_normalize_path(path, out, outSize);
+    if (FileThere(out)) return true;
 
     const char* slash = strchr(key, '/');
-    if (slash == NULL || FileThere(out)) return true;
-    const size_t treeLen = (size_t)(slash - key);
-    if ((treeLen == 3 && _strnicmp(key, "USA", 3) == 0) ||
-        (treeLen == 3 && _strnicmp(key, "JPN", 3) == 0)) {
-        return true;
+    if (slash == NULL) return false;
+    // The legacy HD folder a BIO key falls back to: HD packs imported before
+    // the unified tree sit in HD/USA or HD/JPN, and a BIO tree's pictures are
+    // the same pictures.
+    const char* legacy = Locale_IsJapanese() ? "JPN" : "USA";
+    if (AssetKeyIsBaseTree(key)) {
+        return _strnicmp(key, "BIO", 3) == 0 && TryTree(legacy, slash, ext, out, outSize);
     }
     // A mode's file of the same name that is NOT the base file's picture (the
     // DC's EM1032 is its own outfit, the PC's is the PC outfit): the base HD
     // art was drawn for another layout.
     std::unordered_map<std::string, bool>::const_iterator fb = s_baseFallback.find(key);
-    if (fb != s_baseFallback.end() && !fb->second) return true;
-    char baseRel[260];
-    char basePath[300];
-    char baseNorm[300];
-    if (snprintf(baseRel, sizeof(baseRel), "%s%s%s", GetAssetVersion() ? "JPN" : "USA",
-                 slash, ext) >= (int)sizeof(baseRel) ||
-        AssetSiblingPath(kFolder, baseRel, basePath, sizeof(basePath)) == NULL) {
-        return true;
-    }
-    plat_normalize_path(basePath, baseNorm, sizeof(baseNorm));
-    if (FileThere(baseNorm) && strlen(baseNorm) < outSize) {
-        memcpy(out, baseNorm, strlen(baseNorm) + 1);
-    }
-    return true;
+    if (fb != s_baseFallback.end() && !fb->second) return false;
+    return TryTree(GetAssetTreeName(), slash, ext, out, outSize) ||
+           (GetAssetTree() == ASSET_TREE_BIO && TryTree(legacy, slash, ext, out, outSize));
+}
+
+// The file that replaces `key`, first found: the locale's HD art, the tree's
+// HD art, the locale's own SD picture. Fonts are the exception - the locale's
+// own typeface and font page go before the tree's HD ones, which may lack its
+// letters (font.json gives cells of the page to characters of the language).
+bool NamedPath(const char* key, char* out, size_t outSize, const char* ext = ".webp")
+{
+    std::string rel;
+    const bool locale = LocaleExt(ext) && LocalePictures() && LocaleRelForKey(key, &rel);
+    const bool font = locale && (_stricmp(ext, ".webp") != 0 || rel == "data/font");
+    if (locale && LocaleHdPath(rel, ext, out, outSize)) return true;
+    if (font && LocaleOwnPath(key, rel, ext, out, outSize)) return true;
+    if (TreeHdPath(key, ext, out, outSize)) return true;
+    return locale && !font && LocaleOwnPath(key, rel, ext, out, outSize);
 }
 
 // The upload sources (HdTextures_BeginSource), innermost last.
@@ -646,10 +863,44 @@ bool HdTextures_NamedFile(const char* key, const char* ext, char* out, size_t ou
     return true;
 }
 
+void HdTextures_NoteLocalePicture(const char* key, int width, int height, const void* rgba)
+{
+    // Without HD there is nothing the locale's copy could be hiding.
+    if (key == NULL || key[0] == '\0' || rgba == NULL) return;
+    if (!s_replace || !FolderPresent() || !LocalePictures()) return;
+    std::string rel;
+    if (!LocaleRelForKey(key, &rel)) return;
+    const std::string id = LocaleSameKey(key);
+    if (s_localeSame.find(id) != s_localeSame.end()) return;
+
+    bool same = false;
+    char path[340];
+    rel += ".webp";
+    std::vector<unsigned char> own;
+    int w = 0, h = 0;
+    if (Locale_FilePath(rel.c_str(), path, sizeof(path)) != NULL &&
+        DecodeFile(path, &own, &w, &h) && w == width && h == height) {
+        // By the colour on screen: a clear texel counts as black, since the
+        // export and the loaders do not key black alike. The tolerance is one
+        // step of the original's 5 bits a channel.
+        const unsigned char* a = own.data();
+        const unsigned char* b = (const unsigned char*)rgba;
+        same = true;
+        for (size_t i = 0; i < (size_t)w * (size_t)h && same; i++, a += 4, b += 4) {
+            for (int c = 0; c < 3; c++) {
+                const int d = (a[3] ? a[c] : 0) - (b[3] ? b[c] : 0);
+                if (d > 9 || d < -9) same = false;
+            }
+        }
+    }
+    s_localeSame[id] = same;
+    if (same) dbg_printf("[hd] %s: the locale's picture is the tree's own\n", key);
+}
+
 bool HdTextures_FindNamed(const char* key, HdPixels* out, int* outWidth, int* outHeight)
 {
     if (out == NULL || key == NULL || key[0] == '\0') return false;
-    if (!s_replace || !FolderPresent()) return false;
+    if (!NamedLookupOn()) return false;
 
     unsigned char& seen = s_namedSeen[key];
     if ((seen & kSeenMissing) != 0) return false;
@@ -691,7 +942,7 @@ bool HdTextures_FindNamed(const char* key, HdPixels* out, int* outWidth, int* ou
         return false;
     }
     if ((seen & kSeenPresent) == 0) {
-        dbg_printf("[hd] %s.webp %dx%d replaces its texture\n", key, w, h);
+        dbg_printf("[hd] %s.webp %dx%d replaces its texture (%s)\n", key, w, h, norm);
         seen |= kSeenPresent;
     }
     {
@@ -706,7 +957,7 @@ bool HdTextures_FindNamed(const char* key, HdPixels* out, int* outWidth, int* ou
 
 bool HdTextures_PrefetchNamed(const char* key)
 {
-    if (key == NULL || key[0] == '\0' || !s_replace || !FolderPresent()) return false;
+    if (key == NULL || key[0] == '\0' || !NamedLookupOn()) return false;
     unsigned char& seen = s_namedSeen[key];
     if ((seen & kSeenMissing) != 0) return false;
 
@@ -936,7 +1187,7 @@ int HdTextures_TryNamed(const char* key, HdPixels* out, int* outWidth, int* outH
                         std::string* token)
 {
     if (!HdTextures_Deferring()) return HdTextures_FindNamed(key, out, outWidth, outHeight) ? 1 : 0;
-    if (out == NULL || key == NULL || key[0] == '\0' || !s_replace || !FolderPresent()) return 0;
+    if (out == NULL || key == NULL || key[0] == '\0' || !NamedLookupOn()) return 0;
     const std::string cacheName = NamedCacheName(key);
     {
         Shared& sh = S();

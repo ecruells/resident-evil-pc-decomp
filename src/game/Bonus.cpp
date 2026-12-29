@@ -5,6 +5,7 @@
 #include "../DebugPrint.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
+#include "Outfits.h"          // OUTFIT_CHAR_COUNT
 #include "saturn/SaturnBattle.h" // saturn_mode_is_borrowed
 
 #include <cstdio>
@@ -19,7 +20,8 @@ extern void Flg_on(int baseAddr, unsigned int bitIndex);   // 0x00473ef0, CmdFun
 //   +5   u8  outfit unlock bits   (1 << BONUS_OUTFIT_*)
 //   +6   u8  weapon unlock bits   (1 << BONUS_WEAPON_*)
 //   +7   u8  weapon enable bits
-//   +8   u8  selected outfit, one per BONUS_CHAR_*
+//   +8   u8  selected outfit, one per OUTFIT_CHAR_*: superseded by config.ini
+//            [Outfits] (Outfits.h), kept as it was found
 //   +11  zero to the end
 // A file that is missing, short or has another magic reads as "nothing
 // unlocked" and is rewritten on the next unlock or change.
@@ -32,8 +34,7 @@ static int           s_loaded = 0;
 static unsigned char s_outfitUnlocked = 0;
 static unsigned char s_weaponUnlocked = 0;
 static unsigned char s_weaponEnabled = 0;
-static unsigned char s_outfitSelected[BONUS_CHAR_COUNT] = { 0, 0, 0 };
-static int           s_previewOutfit = -1;
+static unsigned char s_legacyOutfit[OUTFIT_CHAR_COUNT] = { 0, 0, 0 };
 
 static void bonus_path(char* out, size_t size)
 {
@@ -59,9 +60,7 @@ void bonus_load(void)
     s_outfitUnlocked = buf[5];
     s_weaponUnlocked = buf[6];
     s_weaponEnabled  = buf[7];
-    for (int c = 0; c < BONUS_CHAR_COUNT; c++) {
-        s_outfitSelected[c] = (buf[8 + c] < BONUS_OUTFIT_COUNT) ? buf[8 + c] : BONUS_OUTFIT_DEFAULT;
-    }
+    for (int c = 0; c < OUTFIT_CHAR_COUNT; c++) s_legacyOutfit[c] = buf[8 + c];
 }
 
 void bonus_save(void)
@@ -85,7 +84,7 @@ void bonus_save(void)
     buf[5] = s_outfitUnlocked;
     buf[6] = s_weaponUnlocked;
     buf[7] = s_weaponEnabled;
-    for (int c = 0; c < BONUS_CHAR_COUNT; c++) buf[8 + c] = s_outfitSelected[c];
+    for (int c = 0; c < OUTFIT_CHAR_COUNT; c++) buf[8 + c] = s_legacyOutfit[c];
     if (!plat_file_write(path, buf, sizeof(buf))) {
         dbg_printf("[bonus] could not write %s\n", path);
     }
@@ -94,191 +93,18 @@ void bonus_save(void)
 // ---------------------------------------------------------------------------
 // Outfits
 // ---------------------------------------------------------------------------
-static const char* const kOutfitNames[BONUS_OUTFIT_COUNT] = {
-    "DEFAULT", "ALTERNATE", "PC", "DIR. CUT", "SATURN",
-};
-static const char* const kCharacterNames[BONUS_CHAR_COUNT] = {
-    "CHRIS", "JILL", "REBECCA",
-};
-
-const char* bonus_outfit_name(int outfit)
-{
-    if (outfit < 0 || outfit >= BONUS_OUTFIT_COUNT) return "";
-    return kOutfitNames[outfit];
-}
-
-const char* bonus_character_name(int character)
-{
-    if (character < 0 || character >= BONUS_CHAR_COUNT) return "";
-    return kCharacterNames[character];
-}
-
-// One candidate location of an outfit's model: the row, the tree and the file
-// to probe there. Two per outfit at most: the migrated base-tree copy first,
-// then the release's own overlay for a tree migrated before the copy existed.
-struct OutfitSource {
-    int         row;        // g_emdPathTable row, -1 ends the list
-    const char* overlay;    // "" = base tree
-    const char* probe;      // path relative to that tree
-};
-struct OutfitDef {
-    OutfitSource src[2];
-};
-
-#define NO_SOURCE   { -1, "", "" }
-#define NO_OUTFIT   { { NO_SOURCE, NO_SOURCE } }
-
-static const OutfitDef kOutfits[BONUS_CHAR_COUNT][BONUS_OUTFIT_COUNT] = {
-    {   // Chris
-        NO_OUTFIT,
-        { { { EMD_ROW_CHRIS_ALT1,   "",       "Enemy/EM1030.EMD" }, NO_SOURCE } },
-        { { { EMD_ROW_CHRIS_PC,     "",       "Enemy/EM1032.EMD" }, NO_SOURCE } },
-        { { { EMD_ROW_DC_CHRIS,     "",       "Enemy/EM1052.EMD" },
-            { EMD_ROW_CHRIS_PC,     "DC",     "Enemy/EM1032.EMD" } } },
-        { { { EMD_ROW_SATURN_CHRIS, "",       "Enemy/EM1061.EMD" },
-            { EMD_ROW_SATURN_CHRIS, "SATURN", "Enemy/EM1061.EMD" } } },
-    },
-    {   // Jill
-        NO_OUTFIT,
-        { { { EMD_ROW_JILL_ALT1,    "",       "Enemy/EM1031.EMD" }, NO_SOURCE } },
-        { { { EMD_ROW_JILL_PC,      "",       "Enemy/EM1033.EMD" }, NO_SOURCE } },
-        { { { EMD_ROW_DC_JILL,      "",       "Enemy/EM1053.EMD" },
-            { EMD_ROW_JILL_PC,      "DC",     "Enemy/EM1033.EMD" } } },
-        { { { EMD_ROW_SATURN_JILL,  "",       "Enemy/EM1161.EMD" },
-            { EMD_ROW_SATURN_JILL,  "SATURN", "Enemy/EM1161.EMD" } } },
-    },
-    {   // Rebecca: only the Director's Cut drew her a second outfit
-        NO_OUTFIT,
-        NO_OUTFIT,
-        NO_OUTFIT,
-        { { { EMD_ROW_DC_REBECCA,         "",   "Enemy/EM1055.EMD" },
-            { EMD_ROW_DC_REBECCA_OVERLAY, "DC", "Enemy/EM1035.EMD" } } },
-        NO_OUTFIT,
-    },
-};
-
-// Which source of each outfit is on disk: -1 = not probed, 0/1 = that source,
-// 2 = neither. Probing is a couple of fopen calls, cached because the options
-// page asks every frame.
-static signed char s_outfitSource[BONUS_CHAR_COUNT][BONUS_OUTFIT_COUNT];
-static int s_probed = 0;
-
-void bonus_refresh(void)
-{
-    s_probed = 0;
-}
-
-static int outfit_source(int character, int outfit)
-{
-    if (!s_probed) {
-        memset(s_outfitSource, -1, sizeof(s_outfitSource));
-        s_probed = 1;
-    }
-    signed char* slot = &s_outfitSource[character][outfit];
-    if (*slot < 0) {
-        *slot = 2;
-        for (int i = 0; i < 2; i++) {
-            const OutfitSource& s = kOutfits[character][outfit].src[i];
-            if (s.row < 0) break;
-            const int present = s.overlay[0] != '\0' ? AssetOverlayHasFile(s.overlay, s.probe)
-                                                     : AssetBaseHasFile(-1, s.probe);
-            if (present) {
-                *slot = (signed char)i;
-                break;
-            }
-        }
-    }
-    return *slot;
-}
-
-int bonus_outfit_exists(int character, int outfit)
-{
-    if (character < 0 || character >= BONUS_CHAR_COUNT) return 0;
-    if (outfit < 0 || outfit >= BONUS_OUTFIT_COUNT) return 0;
-    if (outfit == BONUS_OUTFIT_DEFAULT) return 1;
-    return kOutfits[character][outfit].src[0].row >= 0;
-}
-
-int bonus_outfit_model(int character, int outfit, BonusModel* out)
-{
-    if (!bonus_outfit_exists(character, outfit) || outfit == BONUS_OUTFIT_DEFAULT) return 0;
-    const int src = outfit_source(character, outfit);
-    if (src > 1) return 0;
-    if (out != NULL) {
-        out->row = kOutfits[character][outfit].src[src].row;
-        out->overlay = kOutfits[character][outfit].src[src].overlay;
-    }
-    return 1;
-}
-
-int bonus_outfit_available(int character, int outfit)
+int bonus_outfit_unlocked(int bonus)
 {
     bonus_load();
-    if (!bonus_outfit_exists(character, outfit)) return 0;
-    if (outfit == BONUS_OUTFIT_DEFAULT) return 1;
-    if ((s_outfitUnlocked & (1 << outfit)) == 0) return 0;
-    return bonus_outfit_model(character, outfit, NULL);
+    return (s_outfitUnlocked & (1 << bonus)) != 0;
 }
 
-int bonus_outfit_get(int character)
+const char* bonus_legacy_outfit(int character)
 {
+    static const char* const kIds[] = { "", "alternate", "pc", "dc", "saturn2" };
     bonus_load();
-    if (character < 0 || character >= BONUS_CHAR_COUNT) return BONUS_OUTFIT_DEFAULT;
-    const int outfit = s_outfitSelected[character];
-    // A choice whose model has since gone (an overlay folder removed, another
-    // region selected) falls back to the default without being forgotten.
-    return bonus_outfit_available(character, outfit) ? outfit : BONUS_OUTFIT_DEFAULT;
-}
-
-void bonus_outfit_set(int character, int outfit)
-{
-    bonus_load();
-    if (character < 0 || character >= BONUS_CHAR_COUNT) return;
-    if (!bonus_outfit_available(character, outfit)) return;
-    s_outfitSelected[character] = (unsigned char)outfit;
-}
-
-void bonus_preview_outfit(int outfit)
-{
-    s_previewOutfit = outfit;
-}
-
-int bonus_preview_active(void)
-{
-    return s_previewOutfit >= 0;
-}
-
-int bonus_player_model(unsigned char playerModelId, BonusModel* out)
-{
-    int character;
-    switch (playerModelId) {
-    case CHAR_CHRIS:   character = BONUS_CHAR_CHRIS;   break;
-    case CHAR_JILL:    character = BONUS_CHAR_JILL;    break;
-    case CHAR_REBECCA: character = BONUS_CHAR_REBECCA; break;
-    default:           return 0;
-    }
-    if (s_previewOutfit >= 0) {
-        return bonus_outfit_model(character, s_previewOutfit, out);
-    }
-    // The attract demos replay recorded input against the stock models.
-    if ((g_main_state_flags2 & MSF2_ATTRACT_DEMO) != 0) return 0;
-    return bonus_outfit_model(character, bonus_outfit_get(character), out);
-}
-
-int bonus_npc_model(unsigned char modelIndex, BonusModel* out)
-{
-    int character;
-    switch (modelIndex) {
-    case 0x24: character = BONUS_CHAR_CHRIS;   break;   // em1020
-    case 0x25: character = BONUS_CHAR_JILL;    break;   // em1021
-    case 0x27:                                          // em1023
-    case 0x30: character = BONUS_CHAR_REBECCA; break;   // em102c, her cutscene variant
-    default:   return 0;
-    }
-    // The options page previews player models only.
-    if (s_previewOutfit >= 0) return 0;
-    if ((g_main_state_flags2 & MSF2_ATTRACT_DEMO) != 0) return 0;
-    return bonus_outfit_model(character, bonus_outfit_get(character), out);
+    const unsigned char n = s_legacyOutfit[character];
+    return n < sizeof(kIds) / sizeof(kIds[0]) ? kIds[n] : "";
 }
 
 // ---------------------------------------------------------------------------

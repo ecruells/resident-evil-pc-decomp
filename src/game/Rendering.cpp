@@ -6,11 +6,13 @@
 #include "../marni/MarniSystem.h"
 #include "../marni/PSXTexture.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
 #include "../system/HdTextures.h"   // HdBufferScope (port-only)
 #include "dc/Items.h"    // lockpick item id (is_lockpick_item)
 #include "SpriteRenderer.h"
 #include "HdText.h"         // HD 8x14 glyphs (port-only)
 #include "TmdRenderer.h"
+#include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <time.h>
@@ -20,6 +22,7 @@ extern void Flg_on(int baseAddr, unsigned int bitIndex);
 extern void room_event_item_pickup(void);        // 0x00451700
 extern void display_room_camera_bg(void);
 extern void rearrange_item_slots(void);
+extern MarniHandle JpnLabFont_Texture(void);   // TextureLoader.cpp
 
 // ============================================================================
 // Pending sprite queue (filled by AddTintSprite / draw_rect / OT_InsertPrimitive,
@@ -162,16 +165,31 @@ int AddTintSprite(TextureDesc* texture, unsigned short brightness)
     // 256-texel page to the right. texU is a byte in the descriptor and cannot
     // carry that, exactly as in the original — the page adds it here.
     int texUBase = texture->texU;
+    // The last four kanji rows are another set of characters while the game is
+    // in the laboratory (JpnLabFont_Texture, TextureLoader.cpp).
+    int sheetU = texUBase;
+    int sheetV = texture->texV;
+    int labGlyph = 0;
     if (texture->texturePage == 0x1F && texW >= 512) {
         texUBase += 256;
+        sheetU = texUBase;
+        if (sheetV >= 14 * 14 && g_stageId == STAGE_LABORATORY &&
+            JpnLabFont_Texture() != MARNI_NULL_HANDLE) {
+            labGlyph = 1;
+            texHandle = JpnLabFont_Texture();
+            texW = 256;
+            texH = 4 * 14;
+            sheetU -= 256;
+            sheetV -= 14 * 14;
+        }
     }
 
     float texW_f = (float)texW;
     float texH_f = (float)texH;
-    float u0 = (float)texUBase / texW_f;
-    float v0 = (float)texture->texV / texH_f;
-    float u1 = (float)(texUBase + texture->width) / texW_f;
-    float v1 = (float)(texture->texV + texture->height) / texH_f;
+    float u0 = (float)sheetU / texW_f;
+    float v0 = (float)sheetV / texH_f;
+    float u1 = (float)(sheetU + texture->width) / texW_f;
+    float v1 = (float)(sheetV + texture->height) / texH_f;
 
     const DWORD color = tint_sprite_color(texture, brightness);
 
@@ -193,7 +211,8 @@ int AddTintSprite(TextureDesc* texture, unsigned short brightness)
     // Port-only: a 14-row cell of the font sheet that the HD 8x14 font has a
     // character for (HdText.h) is drawn from its atlas instead.
     if (texture->texturePage != 1) {
-        const int glyph = HdText_Glyph14(texUBase, texture->texV, texture->width, texture->height);
+        const int glyph = HdText_Glyph14(texUBase, texture->texV, texture->width, texture->height,
+                                         labGlyph);
         if (glyph == HD_TEXT_BLANK14) return 1;   // a space: nothing to draw
         if (glyph >= 0) {
             spr->hdGlyph = glyph;
@@ -225,8 +244,9 @@ int AddTintSpriteRect(TextureDesc* texture, unsigned short brightness,
     MarniGetRenderScale(&scaleX, &scaleY);
 
     PendingSprite* spr = &g_pendingSprites[g_pendingSpriteCount];
-    spr->x = gameX * scaleX;
-    spr->y = gameY * scaleY;
+    // On whole pixels: the atlas is filtered, and a glyph between two would blur.
+    spr->x = floorf(gameX * scaleX + 0.5f);
+    spr->y = floorf(gameY * scaleY + 0.5f);
     spr->w = w * scaleX;
     spr->h = h * scaleY;
     spr->u0 = u0;
@@ -434,8 +454,8 @@ static void hd14_layout_pending(void)
     for (int k = 0; k < n; k++) {
         PendingSprite& p = g_pendingSprites[s_hd14LayoutIndex[k]];
         const HdTextGlyphSprite& g = s_hd14Layout[k];
-        p.x = g.x * scaleX;
-        p.y = g.y * scaleY;
+        p.x = floorf(g.x * scaleX + 0.5f);   // whole pixels, as AddTintSpriteRect
+        p.y = floorf(g.y * scaleY + 0.5f);
         p.w = g.w * scaleX;
         p.h = g.h * scaleY;
         p.u0 = g.u0;
@@ -1301,6 +1321,7 @@ void ApplyShakeAndRebuildSprites() {
 // ItemNames.h (the DC item-name table) is included here rather than at the
 // top: this file's includes sit at the bottom of the file (line ~1870).
 #include "dc/ItemNames.h"
+#include "LocaleText.h"   // port-added: locale item names
 
 // DC + JPN name table. The Japanese release has no Director's Cut table of its
 // own, and the DC's table is English, so in DC + JPN the DC's four relocations
@@ -1355,7 +1376,7 @@ unsigned char* message_item_name_lookup(unsigned char itemId)
     // FONT.TIM's encoding. The USA strings would still draw - the two fonts
     // share their latin rows - but they would draw in English. So the version
     // picks the language first and only then applies the DC's edits.
-    const int jpn = (GetAssetVersion() != 0);
+    const int jpn = (Locale_IsJapanese());
     // The Director's Cut renames four ids (0x04, 0x0D, 0x31/0x32) and drops the
     // two PC-only sub machine guns; its table is otherwise identical to the USA
     // one, so only the pointer table switches.
@@ -1366,11 +1387,15 @@ unsigned char* message_item_name_lookup(unsigned char itemId)
     const unsigned char** unknown = jpn ? g_UnknownItemNamePointersJpn
                                         : g_UnknownItemNamePointers;
 
+    // Port-added: the locale's items/names.json entries, when present.
+    const int dc = g_bDcMode ? 1 : 0;
     unsigned char bVar2 = itemId - 1;
-    unsigned char* puVar3 = (unsigned char*)names[bVar2];
+    const unsigned char* loc = LocaleText_ItemName(bVar2, dc);
+    unsigned char* puVar3 = (unsigned char*)(loc != NULL ? loc : names[bVar2]);
     if ((bVar2 < 0x4d) && ((bVar2 = g_ItemImageLookupTable[(unsigned int)bVar2 * 4 + 6], (bVar2 & 0x80) == 0))) {
         if (Flg_ck((int)g_itemExaminedFlags, (unsigned int)bVar2) == 0) {
-            puVar3 = (unsigned char*)unknown[bVar2];
+            loc = LocaleText_UnknownItemName(bVar2, dc);
+            puVar3 = (unsigned char*)(loc != NULL ? loc : unknown[bVar2]);
         }
     }
     return puVar3;
@@ -1399,12 +1424,12 @@ static void message_render_chars(void)
     // FONT.TIM). The JPN renderers (draw_item_name 0x004912c0,
     // PrintFormattedText 0x00491490, PrintText8x14 0x00491830) all use
     // texU=(b%18)*14 and a +14 cursor advance.
-    const int glyphW = (GetAssetVersion() != 0) ? 14 : 8;
+    const int glyphW = (Locale_IsJapanese()) ? 14 : 8;
     // Left margin of the message box. The wider Japanese glyphs need the text
     // to start further left or the line runs off the right edge, so the JPN
     // message_render_chars (0x00492360) opens at 0x22 where the USA one
     // (0x00456020) opens at 0x30 — both on entry and after every line break.
-    const short msgLeft = (GetAssetVersion() != 0) ? 0x22 : 0x30;
+    const short msgLeft = (Locale_IsJapanese()) ? 0x22 : 0x30;
 
     g_TextureDesc.screenX = msgLeft - g_ScreenOffsetX;
     g_TextureDesc.screenY = g_MessageScreenY;
@@ -1806,7 +1831,7 @@ msg_skip_char:
             // Both builds draw the same glyph, but the row is 18 columns of
             // whatever the font's glyph width is, so the Japanese one lands at
             // 11*14 = 0x9A and is 14 wide (JPN UpdateMessageDisplay 0x00491ac0).
-            const int curGlyphW = (GetAssetVersion() != 0) ? 14 : 8;
+            const int curGlyphW = (Locale_IsJapanese()) ? 14 : 8;
             g_TextureDesc.flags = 0x40;
             g_TextureDesc.width = curGlyphW;
             g_TextureDesc.height = 14;
@@ -1843,8 +1868,8 @@ msg_skip_char:
         // the whole row scales with the font: 0xD0/0xF8 + text at 0xD8 in the
         // USA build, 0xA0/0xE6 + text at 0xAE in the Japanese one
         // (UpdateMessageDisplay 0x00491ac0 / PrintText8x14 0x00491830).
-        const int   ynGlyphW = (GetAssetVersion() != 0) ? 14 : 8;
-        const short ynCursorX = (GetAssetVersion() != 0) ? 0xa0 : 208;
+        const int   ynGlyphW = (Locale_IsJapanese()) ? 14 : 8;
+        const short ynCursorX = (Locale_IsJapanese()) ? 0xa0 : 208;
         const short ynTextX = ynCursorX + ynGlyphW;
 
         if ((g_PlayerDpadPressed & 0x4000) == 0) {
@@ -1883,8 +1908,15 @@ msg_skip_char:
             // Original string at 0x004c0618 is "Yes  No" (TWO spaces): the
             // selection arrow is drawn at 0xd0/0xf8, so "No" must start at
             // 0x100 — with one space the "N" lands at 0xf8 and covers the arrow.
-            sprintf(PRINT_TEXT_BUFFER, "Yes  No");
-            PrintText8x14(ynTextX, g_ScreenOffsetY + g_MessageScreenY + 16, 0, 0);
+            // Port-only: the locale's globals/prompts.json "yes_no". The
+            // cursors stay where they are, so its second answer has to start
+            // five glyphs after the first, as "Yes  No" does.
+            if (const unsigned char* yn = LocaleText_UiGlyphs("prompts", "yes_no")) {
+                PrintText8x14Glyphs(ynTextX, g_ScreenOffsetY + g_MessageScreenY + 16, 0, 0, yn);
+            } else {
+                sprintf(PRINT_TEXT_BUFFER, "Yes  No");
+                PrintText8x14(ynTextX, g_ScreenOffsetY + g_MessageScreenY + 16, 0, 0);
+            }
             message_render_chars();
             return;
         }

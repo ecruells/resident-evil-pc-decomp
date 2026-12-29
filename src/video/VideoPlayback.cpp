@@ -10,6 +10,7 @@
 #include "../game/Ps1FmvSubtitles.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
 #include "../system/HdTextures.h"
 #include "../marni/MarniSystem.h"
 #include <stdio.h>
@@ -107,10 +108,25 @@ static_assert(sizeof(g_FMVTableJPN) == sizeof(g_FMVTableUSA),
 // skippable entry in the table above carries.
 #define FMV_SKIP_ALL_BUTTONS 0x0fff
 
-// Active table for the configured version (config.ini [Assets] Version).
+// Active table: the tree's own (a USA or JPN tree holds only its release's
+// movies). A BIO tree may hold either release's movies, or both, so it starts
+// from the language's table and PlayFmv falls back to the other one
+// (FmvAlternateFile) when that name is not there.
 static const FMVEntry* GetFmvTable(void)
 {
-    return (GetAssetVersion() == 1) ? g_FMVTableJPN : g_FMVTableUSA;
+    switch (GetAssetTree()) {
+    case ASSET_TREE_JPN: return g_FMVTableJPN;
+    case ASSET_TREE_USA: return g_FMVTableUSA;
+    default:             return Locale_IsJapanese() ? g_FMVTableJPN : g_FMVTableUSA;
+    }
+}
+
+// The other release's file for `fmvId` on a BIO tree, NULL otherwise.
+static const char* FmvAlternateFile(int fmvId)
+{
+    if (GetAssetTree() != ASSET_TREE_BIO) return NULL;
+    const FMVEntry* other = (GetFmvTable() == g_FMVTableJPN) ? g_FMVTableUSA : g_FMVTableJPN;
+    return other[fmvId].filename;
 }
 
 // ============================================================================
@@ -144,7 +160,7 @@ static WORD GetFmvSkipMask(int fmvId)
 // The cut is chosen from the length of the movie that is actually playing, not
 // from [Game] Mode: the censored releases (PS1 / Director's Cut, Saturn USA) cut
 // ~16 s out of the scene before the Chris-only beat, and a USA tree can hold
-// either stream in any mode. Measured lengths (ffprobe / re1am_selftest satcpk):
+// either stream in any mode. Measured lengths (ffprobe):
 //   PC AVI              ~225.9-226.1 s  cut 177.8 - 188.5 s (10 fps frames 1778/1885)
 //   PS1 / DC STR        210.533 s       frames 2430 - 2591 @15 fps (3158 frames)
 //   Saturn USA          210.067 s       frames 2430 - 2580 (2430 + 150 + 571)
@@ -152,6 +168,9 @@ static WORD GetFmvSkipMask(int fmvId)
 #define FMV_PROLOGUE_CENSORED_MAX_MS    218000
 #define FMV_PROLOGUE_SATURN_USA_MS      210067
 #define FMV_PROLOGUE_SATURN_JPN_MS      226000
+//   French / German DC  227.867 s       the PC AVI's, 2 s later (3418 frames)
+#define FMV_PROLOGUE_PAL_DC_MS          227867
+#define FMV_PROLOGUE_PAL_DC_LEAD_MS     2000
 #define FMV_PROLOGUE_MATCH_TOLERANCE_MS 40
 
 static int DcFrameToMs(int frame)
@@ -169,6 +188,8 @@ static BOOL NearMs(int a, int b)
 static int s_prologueCutStartMs = FMV_PROLOGUE_CUT_START_USAGE_MS;
 static int s_prologueCutEndMs   = FMV_PROLOGUE_CUT_END_USAGE_MS;
 
+static int s_prologueDurationMs = 0;   // of the file about to play
+
 static void SelectPrologueCut(const char* path)
 {
     const int durationMs = plat_video_probe_duration_ms(path);
@@ -184,8 +205,12 @@ static void SelectPrologueCut(const char* path)
     } else if (NearMs(durationMs, FMV_PROLOGUE_SATURN_JPN_MS)) {
         startMs = DcFrameToMs(2666);
         endMs   = DcFrameToMs(2817);
+    } else if (NearMs(durationMs, FMV_PROLOGUE_PAL_DC_MS)) {
+        startMs += FMV_PROLOGUE_PAL_DC_LEAD_MS;
+        endMs   += FMV_PROLOGUE_PAL_DC_LEAD_MS;
     }
 
+    s_prologueDurationMs = durationMs;
     s_prologueCutStartMs = startMs;
     s_prologueCutEndMs   = endMs;
     dbg_printf("[VIDEO] prologue %d ms -> Jill cut %d-%d ms\n", durationMs, startMs, endMs);
@@ -305,8 +330,8 @@ BOOL CheckVideoFileExists(const char* filename)
         return TRUE;
     }
 
-    // Port-added: an HD movie, "HD/<TREE>/MOVIE/<name>.mp4" (the asset
-    // migrator's HD Pack tab), stands in for the tree's own movie.
+    // Port-added: an HD movie, "HD/<TREE>/MOVIE/<name>.mp4" (the Decomp
+    // Launcher's HD pack import), stands in for the tree's own movie.
     char key[MAX_PATH];
     char hd[MAX_PATH];
     if (AssetSourceKey(filename, key, sizeof(key)) != NULL &&
@@ -381,7 +406,16 @@ void UpdateVideoPlayback(void)
                 videoFile = GetFmvTable()[g_CurrentFMVID].filename;
             }
 
-            if (videoFile != NULL && CheckVideoFileExists(videoFile)) {
+            BOOL videoFound = (videoFile != NULL) && CheckVideoFileExists(videoFile);
+            if (!videoFound && videoFile != NULL) {
+                const char* alt = FmvAlternateFile(g_CurrentFMVID);
+                if (alt != NULL && CheckVideoFileExists(alt)) {
+                    videoFile = alt;
+                    videoFound = TRUE;
+                }
+            }
+
+            if (videoFound) {
                 PauseGameSoundsAsync();
 
                 plat_video_set_window_mode(TRUE);
@@ -399,7 +433,7 @@ void UpdateVideoPlayback(void)
 
                 // JPN prologue subtitle track, if the config asked for it and
                 // the JPN assets are present.
-                Ps1FmvSubtitles_Begin(g_CurrentFMVID);
+                Ps1FmvSubtitles_Begin(g_CurrentFMVID, s_prologueDurationMs);
 
                 g_FMVPlaybackState = 1;
             } else {

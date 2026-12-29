@@ -81,6 +81,7 @@
 #include "../Globals.h"
 #include "../marni/MarniSystem.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
 #include "SpriteRenderer.h"
 #include "HdText.h"
 
@@ -185,7 +186,7 @@ void PrintText8x14(short x, short y, unsigned char color, char flags)
     // uses 8px-wide glyphs in an 18-column grid, while the Japanese font (FONT.TIM)
     // uses 14px-wide glyphs in the same 18-column grid (see Biohazard.exe's JPN
     // renderers FUN_004912c0/FUN_00491490 - texU=(ch%18)*14, advance 14).
-    const int glyphW = (GetAssetVersion() != 0) ? 14 : 8;
+    const int glyphW = (Locale_IsJapanese()) ? 14 : 8;
 
     g_TextureDesc.flags  = ((flags != 0) ? 0x40000000U : 0U) + 0x40;
 
@@ -240,6 +241,75 @@ void PrintText8x14(short x, short y, unsigned char color, char flags)
 }
 
 // ============================================================================
+// PrintText8x14Glyphs (port-added, no original address)
+// PrintText8x14 for locale text: the same colour byte, shadow flag, brightness
+// and control-room dimming, but over glyph bytes in PrintFormattedText's
+// encoding (0x00 blank, 0x01 end, 0xF8/0xF9/0xFA two-byte glyphs, 0xFB pad,
+// 0xFF half blank) instead of PrintText8x14's ASCII-offset buffer, which
+// cannot reach the two-byte glyphs a Japanese (or remapped) font needs.
+// ============================================================================
+void PrintText8x14Glyphs(short x, short y, unsigned char color, char flags,
+                         const unsigned char* data)
+{
+    CMarniDirect3D* pD3D = (CMarniDirect3D*)g_pMarniDirect3D;
+    if (pD3D == NULL || data == NULL) return;
+    if (pD3D->m_FontTexHandle == MARNI_NULL_HANDLE || pD3D->m_FontTexWidth <= 0 || pD3D->m_FontTexHeight <= 0) return;
+
+    unsigned char brightness;
+    if ((color & 0x80) == 0) {
+        brightness = color >> 4;
+        if (brightness == 0) brightness = 2;
+    } else {
+        brightness = 30;
+    }
+    if ((g_stageId == STAGE_GUARDHOUSE) && (g_roomId == ROOM_CONTROL_ROOM) && (g_roomCameraId == 4)) {
+        brightness = 0;
+    }
+
+    const int glyphW = (Locale_IsJapanese()) ? 14 : 8;
+    g_TextureDesc.flags  = ((flags != 0) ? 0x40000000U : 0U) + 0x40;
+    g_TextureDesc.width  = glyphW;
+    g_TextureDesc.height = 14;
+    g_TextureDesc.screenX = x - g_ScreenOffsetX;
+    g_TextureDesc.screenY = y - g_ScreenOffsetY;
+    g_TextureDesc.colorMulR = 128;
+    g_TextureDesc.colorMulG = 128;
+    g_TextureDesc.colorMulB = 128;
+    g_TextureDesc.clutX = 256;
+    g_TextureDesc.pivotX = 0;
+    g_TextureDesc.pivotY = 0;
+    g_TextureDesc.clutY = (color & 0xF) + 0x1E0;
+    unk_00be1180 = 0;
+
+    for (; *data != 0x01 && *data != 0x07; data++) {
+        const unsigned char b = *data;
+        if (b == 0xFB) continue;
+        if (b == 0xFF) {
+            g_TextureDesc.screenX += glyphW / 2;
+            continue;
+        }
+        if (b != 0x00) {
+            int row, col, page = 30;
+            if (b >= 0xF8 && b <= 0xFA) {
+                const unsigned char n = *++data;
+                if (b == 0xF8)      row = n / 18 + 15;
+                else if (b == 0xF9) { row = n / 18;      page = 31; }
+                else                { row = n / 18 + 14; page = 31; }
+                col = n % 18;
+            } else {
+                row = b / 18 + 2;
+                col = b % 18;
+            }
+            g_TextureDesc.texturePage = (unsigned char)page;
+            g_TextureDesc.texU = (unsigned char)(col * glyphW);
+            g_TextureDesc.texV = (unsigned char)(row * 14);
+            AddTintSprite(&g_TextureDesc, brightness);
+        }
+        g_TextureDesc.screenX += glyphW;
+    }
+}
+
+// ============================================================================
 // PrintFormattedText (0x00455190)
 // Renders formatted text using the 8x14 font from fontus.tim.
 // Unlike PrintText8x14, this reads from a caller-provided byte array with
@@ -272,7 +342,7 @@ void PrintFormattedText(short x, short y, unsigned char color, const unsigned ch
     // Glyph width is 8px for the USA/GOG font and 14px for the Japanese font,
     // both in an 18-column grid (Biohazard.exe JPN renderers FUN_004912c0/
     // FUN_00491490 use texU=(b%18)*14 and a +14 cursor advance).
-    const int glyphW = (GetAssetVersion() != 0) ? 14 : 8;
+    const int glyphW = (Locale_IsJapanese()) ? 14 : 8;
 
     g_TextureDesc.height = 14;
     g_TextureDesc.flags = 0x40;

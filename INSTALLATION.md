@@ -14,43 +14,29 @@ released in 1997, so this build expects the assets of any of those versions.
 Some features of the Japanese PC release (*Biohazard* Mediakite version) are
 supported as well.
 
-The PS1 Director's Cut's content also runs, as an overlay on top of either base
-tree. Use the asset migrator (below) to lay out `USA/`, `JPN/` and the
-Director's Cut `DC/` overlay. The PS1 ending credits can replace the PC's
+The PS1 Director's Cut and the Sega Saturn version also run, as overlays on top
+of the base tree. The launcher (below) lays all of it out. The PS1 ending credits can replace the PC's
 credit movies in either mode; see
 [PS1 ending credits](README.md#ps1-ending-credits).
 
 ## Asset migration
 
-No game data is distributed with this repository. The player-facing importer is a
-portable Qt GUI in `tools/asset_migrator/` (released as
-`asset-migrator-<version>-windows-x64.zip`). It has three tabs:
+No game data is distributed with this repository. The
+[Resident Evil Decomp Launcher](https://github.com/ecruells/resident-evil-decomp-launcher)
+installs the game and imports the data from the releases you own: the PC release
+(GOG, Steam or the original disc), and optionally the PlayStation Director's Cut
+and Dual Shock Ver. discs, the Saturn disc and HD packs. It writes:
 
-- **PC Assets** — migrates a base tree from a folder (an installed GOG/retail
-  copy) or from a disc image. Choose **USA** or **Japanese** for the destination
-  (`USA/` or `JPN/`), and optionally convert the `Movie/*.avi` files to `.mp4`.
-  The port prefers a `.mp4` sibling of the FMV table's `.avi` and falls back to
-  the AVI, so keeping both is safe. Requires `ffmpeg` on `PATH` for the
-  conversion. It also writes the title menu's font (`Data/TITLEFNT.BIN`), which
-  the title screen's OPTIONS item depends on.
-- **Director's Cut** — builds the `DC/` overlay from a Director's Cut disc image.
-  An image is required: a raw 2352-byte `.bin`/`.cue` keeps the `.STR` movies'
-  CD-XA audio, which a 2048-byte copy truncates. Every DC room and all
-  backgrounds are migrated. The arrange game's outfits are also copied into the
-  base tree (`Enemy/EM1052`, `EM1053`, `EM1055`) so they can be worn in any mode
-  as bonus outfits.
-- **Sega Saturn** — builds the `SATURN/` overlay from a Saturn disc image, and
-  copies the Saturn-exclusive outfit into the base tree (`Enemy/EM1061`,
-  `EM1161`) for the same reason.
+| Folder | From |
+|---|---|
+| `BIO/` | the PC release, every language added (`locales/`), alternative soundtracks (`Sound/alt/`) |
+| `DC/` | the Director's Cut |
+| `SATURN/` | the Saturn version, any region |
+| `HD/` | HD packs |
 
-Above the tabs, **Room backgrounds** picks the format every tab leaves its
-backgrounds in: the original `.pak`, or WebP (lossless or lossy, encoded with
-`ffmpeg`), which the game reads in the `.pak`'s place.
-
-The tool's own `README.md` covers building it, its options and the headless
-verifier. The same migrations are scriptable on either platform through the
-Python tools (`tools/port_dc_assets.py`, `tools/bss_to_pak.py`,
-`tools/str_to_video.py`).
+The same importers run from the command line as `relauncher_cli`; its
+repository's `tools/` has Python scripts for single conversions
+(`bss_to_pak.py`, `str_to_video.py`).
 
 ## Folder layout
 
@@ -91,7 +77,7 @@ The game reads `config.ini` from the executable's directory first (falling back
 to the working directory) and creates one with commented defaults if none is
 present. Release packages ship `config.ini.template` from the repository root as
 that initial `config.ini`. The `[Display]`, `[Player]` and `[Input]` keys are
-saved on exit. `[Assets] Version`, the `[Game]` keys and `[Input] PadDef` (the
+saved on exit. `[Assets] Version`, the `[Game]` and `[Outfits]` keys and `[Input] PadDef` (the
 gamepad layout) are written when you leave the title screen's OPTIONS menu
 (see [Options menu](README.md#options-menu-title-screen)). Everything else -
 `[Assets] Path`, `[Save]`, `[Textures]`, `[Debug]`, your comments - is yours to

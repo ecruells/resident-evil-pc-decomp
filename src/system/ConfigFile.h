@@ -33,11 +33,11 @@ void ConfigFile_Save(void);
 
 // Write the settings the title-screen options menu edits as well: the [Game]
 // keys, [Input] PadDef (the gamepad layout) and the two that only take effect
-// on the next start - [Game] Mode and [Assets] Version - which are passed in
+// on the next start - [Game] Mode and [Assets] Version / Locale - which are passed in
 // rather than read from the running game, because the game is still running
-// the mode and region it started with. Everything ConfigFile_Save() writes is
+// the mode and language it started with. Everything ConfigFile_Save() writes is
 // included.
-void ConfigFile_SaveGameSettings(int gameMode, int regionJpn);
+void ConfigFile_SaveGameSettings(int gameMode, const char* localeId);
 
 // Write only the [Sound] keys and [Input] AnalogStick / Vibration (Globals.h):
 // what the in-game options menu changes, which must not write [Game] Mode -

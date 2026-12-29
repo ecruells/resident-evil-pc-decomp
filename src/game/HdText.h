@@ -10,7 +10,7 @@
 //   HD/JPN/Data/FONT.TTF             Narrow SemiBold; data\FONT.TIM for JPN):
 //                                    PrintText8x8 and the title's copyright line
 //
-// The asset migrator writes them (tools/asset_migrator, core/HdFonts.h). The
+// The launcher writes them (the launcher's core/HdFonts.h). The
 // base tree's name is used in every mode, so one font covers the Director's
 // Cut and Saturn overlays too. Without HD textures, or without the file,
 // nothing here draws and the game keeps its own pixel fonts.
@@ -79,6 +79,11 @@ void HdText_NoteFontPage(const unsigned int* rgba, int width, int height);
 // no HD font, and PrintText8x8 then draws as before.
 int HdText_Print8x8(short x, short y, unsigned short brightness);
 
+// The 8x8 sheet's glyph colour (0x00BBGGRR), read off the font page when it is
+// uploaded; fontus.tim's (222,222,205) until then. The 8x8 Unicode font
+// (Font8U.h) builds its glyphs in it so the colour byte tints them alike.
+unsigned int HdText_Sheet8x8Colour(void);
+
 // The size HdText_Print8x8 draws at from now on, a fraction of the normal HD
 // size, and what it is drawn towards: the text is laid out in its cells as
 // above, then the whole of it - letters, gaps, width - is scaled about the
@@ -102,7 +107,8 @@ const HdFont* HdFont_Text14(void);
 // between two words splits them into two runs), or -1 (no HD font, a
 // controller button, anything else). Builds the glyph atlas on first use.
 #define HD_TEXT_BLANK14 (-2)
-int HdText_Glyph14(int texU, int texV, int width, int height);
+// `lab`: the cell is the laboratory's kanji page's (JpnLabFont_Texture).
+int HdText_Glyph14(int texU, int texV, int width, int height, int lab);
 // The atlas those glyphs are drawn from (a MarniHandle).
 unsigned int HdText_Glyph14Texture(void);
 

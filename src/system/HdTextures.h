@@ -39,7 +39,7 @@ bool HdTextures_Active(void);
 
 // Writes the 16 hex digits naming `rgba` (width * height RGBA8) into `out`,
 // which must hold 17 bytes. The hash itself is hdtex::HashName in
-// HdTextureHash.h, shared with the asset migrator's HD pack importer.
+// HdTextureHash.h, shared with the Decomp Launcher's HD pack importer.
 void HdTextures_HashName(int width, int height, const void* rgba, char* out);
 
 // A decoded replacement: RGBA8, R in the lowest address. Shared with the cache
@@ -110,6 +110,14 @@ bool HdTextures_BaseFallbackKnown(const char* key);
 // caller then builds the image and hands it to HdTextures_DumpNamed.
 bool HdTextures_NamedDumpWanted(const char* key);
 void HdTextures_DumpNamed(const char* key, int width, int height, const void* rgba);
+
+// A locale's SD picture replaces an upload that has no HD file. When it holds
+// the very picture being uploaded (the tree's own language: the launcher
+// exports every release's text pictures) it would only hide what the game can
+// still draw in HD itself (the title sheets) or find by hash. Compares the two,
+// once per key; a match takes the locale's own file out of the lookups for
+// `key`. Call before the lookup, with the upload's pixels.
+void HdTextures_NoteLocalePicture(const char* key, int width, int height, const void* rgba);
 
 // Looks "HD/<key>.webp" up. Same contract as HdTextures_Find: true with the
 // decoded pixels (kept in the same cache), false when there is no such file.

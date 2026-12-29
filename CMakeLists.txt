@@ -31,6 +31,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(RE1_SOURCES
     src/Globals.cpp
     src/system/AssetPath.cpp
+    src/system/Locale.cpp
+    src/system/Json.cpp
     src/system/AudioFile.cpp
     src/system/PngImage.cpp
     src/system/WebpImage.cpp
@@ -45,6 +47,7 @@ set(RE1_SOURCES
     src/video/VideoPlayback.cpp
 
     src/game/Bonus.cpp
+    src/game/Outfits.cpp
     src/game/CharacterSelectionScreen.cpp
     src/game/CmdFunctions.cpp
     src/game/CollisionDebug.cpp
@@ -87,6 +90,9 @@ set(RE1_SOURCES
     src/game/RoomCollision.cpp
     src/game/RoomEvents.cpp
     src/game/RoomInit.cpp
+    src/game/LocaleText.cpp
+    src/game/Font8U.cpp
+    src/game/LocaleTextCodec.cpp
     src/game/SaveLoadScreen.cpp
     src/game/SoundApi.cpp
     src/game/SoundSystem.cpp

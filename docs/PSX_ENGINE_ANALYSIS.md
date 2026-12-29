@@ -574,8 +574,8 @@ match the PC WAV at envelope correlation >= 0.9 (short clips at waveform NCC
 0.999; long ones drift, because the PC resampled 37.8 kHz to 22.05 kHz). Two
 table quirks: a name can sit at several ids with different audio (`V007_0d` is
 ids 99 and 116; 116 is the PC's), and 15 PC files match no clip of their stage
-at all. `tools/gen_ps1_audio_manifest.py` bakes the mapping into the asset
-migrator, which converts them.
+at all. The launcher's `tools/gen_ps1_audio_manifest.py` bakes the mapping into the Decomp
+Launcher, which converts them.
 
 ### 7.6 Video
 

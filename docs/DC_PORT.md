@@ -393,7 +393,7 @@ string. Same language-first rule as the names.
 
 ### 3f. Item sprites
 
-`tools/port_dc_assets.py --only item_sprites`: the DC's `ITEM_ALL.PIX` (91200
+The launcher's DC import (`src/core/DcOverlay.cpp`), step `item_sprites`: the DC's `ITEM_ALL.PIX` (91200
 vs the USA's 86400 = 4 appended rows, plus the MOON CREST halves replacing
 existing sprites) and `ITEM_MIX.PIX` (25200 vs 21600 = 3 appended mixed-herb
 rows) ship as `Data/item_all.pix` / `Data/item_mix.pix` in the overlay and are
@@ -440,7 +440,7 @@ fails and the viewer stays inert rather than opening an unrelated model).
   appended sheet rows for image types 0x49/0x4A/0x4C are all the custom
   Beretta. Left as the USA mapping.
 
-`tools/port_dc_assets.py --only item_models` copies the four `ITEM_M2`
+The import's `item_models` step copies the four `ITEM_M2`
 additions into `assets/DC/ITEM_M2/` (DC-exclusive names, so plain additions).
 The rest of the DC's `ITEM_M2` is byte-identical to the OG PS1 disc's.
 
@@ -723,14 +723,14 @@ group per enemy type" table gets wrong:
 
 ## 6. Asset pipeline — the `assets/DC/` overlay
 
-The DC gets an **overlay**, not a tree and not in-place replacement (§0). One
-script fills `assets/DC/` with the diff; the base tree is never written to.
+The DC gets an **overlay**, not a tree and not in-place replacement (§0). The
+launcher fills `DC/` with the diff; the base tree is never written to.
 
 ### 6a. The overlay steps
 
-**`tools/port_dc_assets.py`** copies + converts into `assets/DC/`
-(`--base USA|JPN` only names the tree the overlay is compared against, for
-reporting). Steps are also the `--only` names:
+**`src/core/DcOverlay.cpp`** in the launcher (`relauncher_cli dc <image>
+<target>`) copies + converts into `DC/`. It began as `tools/port_dc_assets.py`
+here, whose step names are kept below:
 
 | step | DC source (PS1) | target (PC tree) | notes |
 |---|---|---|---|
@@ -746,10 +746,8 @@ reporting). Steps are also the `--only` names:
 | `transparency` | — | the overlay's PS1 TIMs | relabels PS1 colour-keyed TIMs onto the PC's index-0 key; runs last, over everything above |
 
 Arrange-stage **backgrounds** are a separate job (a format conversion, not a
-copy) and live in `tools/bss_to_pak.py --arrange` (§6b). Sources are read from
-`assets/PSX_DC/`. The script is idempotent (it rewrites only files it owns and
-reports unchanged ones as up to date) and prints a summary so the overlay's
-state is verifiable. `tools/verify_dc_tree.py` checks the manifest.
+copy): the launcher's `src/core/Bss.cpp`, or its `tools/bss_to_pak.py --arrange`
+for `assets/PSX_DC/` (§6b). `tools/verify_dc_tree.py` checks the manifest.
 
 The DC also rewrote files that already exist in the base tree (the STAGE1-7
 RDTs and some `DATA` files). Each one simply goes into `assets/DC/` at the same
@@ -809,7 +807,7 @@ Known gap: the handful of packed
 id, so those per-room scripted details do not fire in an arrange copy of the
 room. Costs a missing detail, not a crash.
 
-**The background converter.** `tools/bss_to_pak.py` is a PSX MDEC bitstream
+**The background converter.** The launcher's `tools/bss_to_pak.py` is a PSX MDEC bitstream
 decoder feeding an encoder for the PC's LZW; `docs/PSX_BSS_AND_PC_PAK.md`
 documents both formats. Of the **153** arrange camera frames, only 39 are
 byte-identical to a frame in some base stage, so **114** genuinely had to be
@@ -974,7 +972,7 @@ unmapped memory. A failed load now keeps the old RDT and says so.
   (0x100, 0x1E0) and the print picks a **column**
   (`clutX = 0x100 + (colour & 3) * 0x10`), while the port keeps clutX at 0x100
   and selects on the low nibble as a **row**. So the four palettes ship as four
-  CLUT rows in the DC's own font (`port_dc_assets.py --only font`), and the mode
+  CLUT rows in the DC's own font (the import's `font` step), and the mode
   byte is the row index. The PC font's 16 colours are byte-identical to the PS1
   CLUT's column 0, which is what makes row 0 — and every uncoloured string in
   the game — unchanged. STANDARD cream, TRAINING green, ADVANCED red, ADVANCED*
@@ -1045,7 +1043,7 @@ unmapped memory. A failed load now keeps the old RDT and says so.
     per-stage stride, that no `.cpp` indexes a stage table with a raw
     `g_stageId`, the arrange entry table, and the `...1` variant table.
   - `tools/verify_dc_tree.py` checks the overlay manifest.
-- `tools/bss_to_pak.py --verify` checks the background decoder against Capcom's
+- the launcher's `tools/bss_to_pak.py --verify` checks the background decoder against Capcom's
   own conversion (641/645 frames).
 - Playtest checklist (user-run): `Mode=OG` unchanged; `Mode=DC` -> mode menu,
   per-mode health/damage, Beretta insta-kill, crest mixing, fast/Forest zombie,

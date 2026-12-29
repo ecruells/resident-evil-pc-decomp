@@ -5,6 +5,8 @@
 #include "../marni/PSXTexture.h"
 #include "FileLoader.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
+#include "LocaleText.h"
 #include <cstdlib>
 
 // Forward declarations for task function registered from init_and_start_game
@@ -14,6 +16,7 @@ extern void logos_state(void);                     // LogosScreen.cpp
 extern void SetupTexturePageHandles(int, int);
 extern void LoadTexturePage(void*, short, short, int, int, short, short, unsigned);
 extern void ProcessTextureImage(void*, short, short, int);
+extern void JpnLabFont_Load(const unsigned char* fontTim);   // TextureLoader.cpp
 extern void LoadShadowMaskTexture(void*, int);
 extern void CreateTexturedQuad(int, int, int*);
 
@@ -174,13 +177,17 @@ void load_global_assets(void)
     // data\fontus.tim, while the Japanese PC (Biohazard) build ships it as
     // data\FONT.TIM. Both resolve through GAME_DATA_ROOT (swapped by
     // ResolveAssetRoot for the configured tree).
-    if (GetAssetVersion() != 0) {
+    if (Locale_IsJapanese()) {
         LoadFile(GAME_DATA_ROOT "data\\FONT.TIM", g_DataBuffer, 0x20);
     } else {
         LoadFile(GAME_DATA_ROOT "data\\fontus.tim", g_DataBuffer, 0x20);
     }
     g_TextureBankID = 30;
     ProcessTextureImage(g_DataBuffer, 30, 0, 0);
+    if (Locale_IsJapanese()) JpnLabFont_Load(g_DataBuffer);
+    // Port-added: [Debug] ExportLocale=1 writes the built-in text as locale
+    // JSON (LocaleText.h); once, and only with the switch.
+    LocaleText_ExportBuiltin();
 
     // Load numeric panel and puzzles font textures
     LoadFile(GAME_DATA_ROOT "data\\Font03t.tim", g_DataBuffer, 0x20);

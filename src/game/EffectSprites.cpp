@@ -470,7 +470,7 @@ static void blit_effect_tim_at(DWORD* page, const unsigned char* tim,
 // renderer reads, and the RDT's TIMs are that file's art at the same place
 // (ESP204/208/213/214/220/227/228 came out texel for texel in a dump of the
 // mansion, the lab and the Tyrant room). Classic REbirth's packs replace the
-// file's whole page, and the asset migrator installs that picture as
+// file's whole page, and the Decomp Launcher installs that picture as
 // HD/<TREE>/Effspr/espNNN.webp - which until now only the weapon bands
 // (BakeWeaponSheetFromPage) were named by, so the glass bursts and the Tyrant
 // tube's cracks stayed low-res. A room may draw one sprite in another palette

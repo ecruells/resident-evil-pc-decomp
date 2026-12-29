@@ -1763,7 +1763,7 @@ DWORD   g_effectAnimData[425] = {};   // 0x00bf0b1c - per-type effect animation 
 
 // One contiguous region, exactly as the original: see the note in Globals.h.
 static EntityModelStorage s_entityModelStorage = {};
-BYTE (&g_entityModelBuffer)[52224]  = s_entityModelStorage.first;    // 0x00bf11c0
+BYTE (&g_entityModelBuffer)[PLAYER_MODEL_BUFFER] = s_entityModelStorage.first;    // 0x00bf11c0
 BYTE (&g_entityModelBuffer2)[56320] = s_entityModelStorage.second;   // 0x00bfddc0
 
 // 0x00c0b9c0
@@ -2030,7 +2030,8 @@ bool           g_bWesternDifficultyOption = false;
 
 // Port-added Dual Shock Ver. / audio settings (Globals.h). Off, or at the
 // value the game always had, so the USA build is unchanged by default.
-bool           g_bDualShockMusic = false;
+const char* const g_soundtrackNames[SOUNDTRACK_COUNT] = { "ORIGINAL", "DUALSHOCK", "SATURN" };
+int            g_iSoundtrack = SOUNDTRACK_ORIGINAL;
 bool           g_bDualShockMovies = false;
 bool           g_bAudioMono = false;
 int            g_iBgmVolume = AUDIO_VOLUME_MAX;

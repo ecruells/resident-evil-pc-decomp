@@ -347,7 +347,7 @@ int findAndOpenFile(char* path)
     char rooted[260];
     const char* src = ResolveAssetRoot(path, rooted, sizeof(rooted));
 
-    // AudioFile_Find: the .wav, or the .ogg the asset migrator wrote instead.
+    // AudioFile_Find: the .wav, or the .ogg the Decomp Launcher wrote instead.
     char found[260];
     return AudioFile_Find(src, found, sizeof(found));
 }

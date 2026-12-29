@@ -13,6 +13,9 @@
 #include "TitleMenuFont.h"
 #include "GameOptions.h"
 #include "../system/AssetPath.h"
+#include "../system/HdTextures.h"
+#include "../system/Locale.h"
+#include "LocaleText.h"
 
 extern void logos_state(void);
 
@@ -108,7 +111,7 @@ void title_setup_texture_pages(int slot, int mode)
 //
 // 7 x 80 = 560 rows cannot live on one texture page - TextureDesc.texV is a
 // byte, so a page tops out at 256 rows. The cells are therefore split across
-// two pages. That split used to happen offline, in tools/port_dc_assets.py,
+// two pages. That split used to happen offline, when the assets were imported,
 // which wrote t_dc.tim and t_dc2.tim; doing it here instead means the DC asset
 // tree holds the file the player's own disc has rather than two invented ones.
 //
@@ -261,6 +264,36 @@ static const char* const kTitleStrips[] = {
 };
 #define TITLE_STRIP_COUNT  ((int)(sizeof(kTitleStrips) / sizeof(kTitleStrips[0])))
 
+// Port-only: the strips' words from the locale's globals/title.json
+// (LocaleText.h), under these keys. The typeface has capitals only, accented
+// ones included (TitleMenuFont.cpp); title_font_build_strips keeps the
+// pointers, which LocaleText holds for the whole session.
+static const char* const kTitleStripKeys[TITLE_STRIP_COUNT] = {
+    "new_game", "load_game", "extra", "options", "battle_game", "back",
+};
+static const char* s_titleStripText[TITLE_STRIP_COUNT];
+
+static const char* const* title_strip_texts(void)
+{
+    for (int i = 0; i < TITLE_STRIP_COUNT; i++) {
+        const char* t = LocaleText_UiLatin1("title", kTitleStripKeys[i]);
+        s_titleStripText[i] = (t != NULL) ? t : kTitleStrips[i];
+    }
+    return s_titleStripText;
+}
+
+// The release's words for [Debug] ExportLocale.
+void TitleMenu_ExportText(LocaleUiSink& sink)
+{
+    for (int i = 0; i < TITLE_STRIP_COUNT; i++) sink.Text(kTitleStripKeys[i], kTitleStrips[i]);
+    // The words of the release's own sheets (title_font_load_sheet).
+    sink.Text("press_start", "PRESS START BUTTON");
+    sink.Text("press_any", "PRESS ANY BUTTON");
+    sink.Text("standard", "STANDARD");
+    sink.Text("training", "TRAINING");
+    sink.Text("advanced", "ADVANCED");
+}
+
 static int title_extra_item(void)
 {
     return g_bDcMode ? DC_TITLE_EXTRA_ITEM : TITLE_EXTRA_ITEM;
@@ -299,7 +332,9 @@ static int build_battle_game_page(void)
 {
     if (s_battlePageReady) return 1;
     LoadFile(GAME_DATA_ROOT "data\\fontus.tim", g_bgPakLoadBuffer, 0x20);
-    if (saturn_title_build_text_page(g_bgPakLoadBuffer, "BATTLE GAME", 84, 25,
+    if (saturn_title_build_text_page(g_bgPakLoadBuffer,
+                                     LocaleText_UiAscii("title", "battle_game", "BATTLE GAME", 1),
+                                     84, 25,
                                      g_TimImageBuffer__bitmap) == 0) {
         return 0;
     }
@@ -327,6 +362,13 @@ void init_title_screen(void)
     // title.pix, so this stays one unconditional load - the base tree's file is
     // never touched and OG still gets today's screen.
     LoadFile(GAME_DATA_ROOT "data\\title.pix", g_TimImageBuffer__bitmap, 0x20);
+    if (g_bDcMode) {
+        // Port-only: the base game's HD title lacks those words, so it must
+        // not stand in for the overlay's (HdTextures_SetBaseFallback).
+        char key[160];
+        HdTextures_KeyForPath(GAME_DATA_ROOT "data\\title.pix", key, sizeof(key));
+        if (key[0] != '\0' && !AssetKeyIsBaseTree(key)) HdTextures_SetBaseFallback(key, false);
+    }
     display_image(0, g_TimImageBuffer__bitmap, 320, 240);
 
     title_setup_texture_pages(0, 1);
@@ -383,7 +425,7 @@ void init_title_screen(void)
     // Director's Cut, the difficulty cells) exactly as shipped. Without the
     // font the old rows stay, with the BATTLE GAME row when it is offered.
     if (title_font_load() &&
-        title_font_build_strips(g_TimImageBuffer__bitmap, kTitleStrips,
+        title_font_build_strips(g_TimImageBuffer__bitmap, title_strip_texts(),
                                   TITLE_STRIP_COUNT) != 0) {
         title_font_load_strips(g_TimImageBuffer__bitmap, TITLE_MENU_PAGE, TITLE_MENU_SLOT);
         s_titleFontMenu = 1;
@@ -490,8 +532,8 @@ static int title_menu_last_item(void)
     return s_battlePageReady ? title_battle_item() : 2;
 }
 
-// Director's Cut (data\t_dc.tim + data\t_dc2.tim, built by
-// tools/port_dc_assets.py). The PS1 draws every option as a whole 256x80 cell at
+// Director's Cut (the two pages dc_title_build_page makes, first shipped as
+// data\t_dc.tim + data\t_dc2.tim). The PS1 draws every option as a whole 256x80 cell at
 // a fixed screenX -130 / screenY 38 (title_draw_option, TITLE.EXE 0x800e14d8),
 // so screenY is 0 here and the +38 in UpdateTitleTextSprite supplies it; the
 // cells keep their internal offsets. Rows 0-2 are the main menu (t_dc.tim);
@@ -575,7 +617,7 @@ static void title_draw_font_menu(unsigned char brightness, unsigned char selecti
         const int texV = strip * TITLE_FONT_STRIP_PITCH +
                          (rows[i] == selectionId ? TITLE_FONT_STRIP_H : 0);
         title_draw_strip(brightness, TITLE_MENU_PAGE, TITLE_MENU_SLOT, texV,
-                         TITLE_FONT_STRIP_H, top + i * pitch);
+                         TITLE_FONT_STRIP_H, top + i * pitch - TITLE_FONT_LEAD);
     }
 }
 
@@ -1052,7 +1094,7 @@ void title_state(void)
     // Biohazard.exe) loads bank 11 (BIO01 - the "Bio Hazard" voice). Both banks
     // have slot 0 as the logo voice and 13/14/15 as Cancel/Type01/Type02, so the
     // play_sfx ids in update_title_options are unchanged; only the bank differs.
-    LoadSoundBank(GetAssetVersion() != 0 ? BANK_BIO : BANK_TITLE, g_DataBuffer);
+    LoadSoundBank(Locale_IsJapanese() ? BANK_BIO : BANK_TITLE, g_DataBuffer);
 
     g_fading_state = -1;
     g_titleLoopFlag = 0;

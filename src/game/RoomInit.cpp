@@ -8,6 +8,8 @@
 #include "dc/ItemDescriptions.h"
 #include "dc/EntityModels.h"    // the arrange wardrobe's two outfit flags
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
+#include "LocaleText.h"             // port-added: locale text overrides
 #include "../system/HdTextures.h"   // HdDeferScope (port-only)
 #include <cstdio>
 
@@ -85,6 +87,9 @@ unsigned int set_message_display(unsigned short msg_id, unsigned short pause_gam
             unsigned char* msgBase = g_RdtPointer->messages;
             unsigned short offset = *(unsigned short*)(msgBase + (msg_id & 0x3F) * 2);
             g_MessagePtr = msgBase + offset;
+            // Port-added: the locale's text for this room, when it has one.
+            const unsigned char* loc = LocaleText_RoomMessage(msg_id & 0x3F, msgBase);
+            if (loc != NULL) g_MessagePtr = (unsigned char*)loc;
         }
     } else {
         // Global message from the global_messages lookup table. The Japanese
@@ -92,11 +97,14 @@ unsigned int set_message_display(unsigned short msg_id, unsigned short pause_gam
         // its set_message_display at 0x00491980), so the region that owns the
         // asset tree owns the text too — the JPN glyph encoding only makes
         // sense against data\FONT.TIM.
-        if (GetAssetVersion() != 0) {
+        if (Locale_IsJapanese()) {
             g_MessagePtr = global_messages_jpn[msg_id & 0x3F];
         } else {
             g_MessagePtr = global_messages[msg_id & 0x3F];
         }
+        // Port-added: the locale's globals/messages.json entry, when present.
+        const unsigned char* loc = LocaleText_GlobalMessage(msg_id & 0x3F);
+        if (loc != NULL) g_MessagePtr = (unsigned char*)loc;
     }
 
     g_MessageStateCounter = 0;
@@ -190,7 +198,7 @@ unsigned int set_item_description_message(unsigned short descIndex, unsigned sho
     //
     // The version picks the language first, so DC + JPN applies the DC's edits
     // to the Japanese table rather than switching to the English one.
-    const int jpn = (GetAssetVersion() != 0);
+    const int jpn = (Locale_IsJapanese());
     unsigned char** descriptions = jpn
         ? (g_bDcMode ? dc_jpn_item_descriptions() : g_ItemDescriptionsJpn)
         : g_bDcMode ? dc_usa_item_descriptions()
@@ -199,8 +207,13 @@ unsigned int set_item_description_message(unsigned short descIndex, unsigned sho
     // The original indexes the table unchecked; the entries past the last item
     // are the zero padding that follows it, so an out-of-range id would set a
     // NULL g_MessagePtr and fault in UpdateMessageDisplay. Refuse instead.
-    if (descIndex >= (sizeof(g_ItemDescriptions) / sizeof(g_ItemDescriptions[0])) ||
-        descriptions[descIndex] == NULL) {
+    if (descIndex >= (sizeof(g_ItemDescriptions) / sizeof(g_ItemDescriptions[0]))) {
+        return 1;
+    }
+    // Port-added: the locale's items/descriptions.json entry, when present.
+    const unsigned char* loc = LocaleText_ItemDescription(descIndex, g_bDcMode ? 1 : 0);
+    unsigned char* text = (loc != NULL) ? (unsigned char*)loc : descriptions[descIndex];
+    if (text == NULL) {
         return 1;
     }
 
@@ -213,7 +226,7 @@ unsigned int set_item_description_message(unsigned short descIndex, unsigned sho
     g_MessageStateCounter = 0;
     g_MessageSpeedUpFlag = 0x80;
     g_lastScanCodeOrMsgID = (DWORD)descIndex;
-    g_MessagePtr = descriptions[descIndex];
+    g_MessagePtr = text;
     g_MessageScreenY = 0xba - (short)g_ScreenOffsetY;
 
     return 0;
@@ -827,6 +840,8 @@ void LoadRoomRdt(void)
     // Port-only: the room file names the masks stored inside it for the HD
     // texture layer (RoomBackgroundWebp.h).
     room_hd_note_room(FILE_PATH);
+    // Port-added: this room's text in the active locale (LocaleText.h).
+    LocaleText_NoteRoom(FILE_PATH, g_bSaturnMode ? "saturn" : g_bDcMode ? "dc" : "standard");
     // Port-added: whether this room's scripts are the Dual Shock Ver.'s, whose
     // opcodes 0x4F-0x52 are vibration commands (Vibration.h).
     Vib_NoteRoomFile(FILE_PATH);

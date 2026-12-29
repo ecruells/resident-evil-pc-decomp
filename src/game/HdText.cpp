@@ -5,11 +5,13 @@
 #include "../DebugPrint.h"
 #include "SpriteRenderer.h"
 #include "../system/AssetPath.h"
+#include "../system/Locale.h"
 #include "../system/HdTextures.h"
 #include "../marni/MarniDX.h"
 #include "../marni/MarniSystem.h"
 #include "../platform/platform.h"
 #include "JpnFontTable.h"
+#include "LocaleText.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -24,7 +26,9 @@
 // ---------------------------------------------------------------------------
 // Fonts
 // ---------------------------------------------------------------------------
-#define HD_FONT_FILE_MAX  (4 * 1024 * 1024)  // Archivo Black 89 KB, Narrow 90 KB
+// Archivo Black 89 KB, Narrow 90 KB; a locale's full CJK face is far bigger
+// (a whole Japanese TTF 9-20 MB), so the cap only refuses the absurd.
+#define HD_FONT_FILE_MAX  (32 * 1024 * 1024)
 #define HD_FONT_MAX       8
 
 struct HdFont {
@@ -61,6 +65,12 @@ static int font_open(HdFont* f, const char* path)
     size_t n = 0;
     unsigned char* file = (unsigned char*)plat_file_read_all(path, &n);
     if (file == NULL) return 0;
+    if (n > HD_FONT_FILE_MAX) {
+        dbg_printf("[HDTEXT] %s is %u bytes, over the %u-byte cap - the pixel font stays\n",
+                   path, (unsigned)n, (unsigned)HD_FONT_FILE_MAX);
+        free(file);
+        return 0;
+    }
     const int offset = (n >= 12 && n <= HD_FONT_FILE_MAX) ? stbtt_GetFontOffsetForIndex(file, 0) : -1;
     int x0, y0, x1, y1;
     if (offset < 0 || !stbtt_InitFont(&f->info, file, offset) ||
@@ -108,7 +118,7 @@ const HdFont* HdFont_ForAsset(const char* assetPath)
 // The game's font sheet: data\fontus.tim, data\FONT.TIM on the Japanese tree.
 static const char* font_sheet_path(void)
 {
-    return GetAssetVersion() != 0 ? GAME_DATA_ROOT "data\\FONT.TIM"
+    return Locale_IsJapanese() ? GAME_DATA_ROOT "data\\FONT.TIM"
                                   : GAME_DATA_ROOT "data\\fontus.tim";
 }
 
@@ -198,9 +208,14 @@ int HdFont_AddGlyph(const HdFont* font, int glyph, float fs, float x, float base
 
 int HdText_Scale(void)
 {
-    int w = 0, h = 0;
+    // The picture's own height, not the desktop's: letters rasterised for a 4K
+    // desktop and drawn in a 960-row window lose rows and columns.
     int scale = 4;
-    if (plat_display_desktop_size(&w, &h) && h > 0) scale = (h + 239) / 240;
+    DWORD viewW = 0, viewH = 0;
+    if (Marni_DX() != NULL) Marni_DX()->GetBackBufferSize(&viewW, &viewH);
+    int w = 0, h = (int)viewH;
+    if (h <= 0) plat_display_desktop_size(&w, &h);
+    if (h > 0) scale = (h + 239) / 240;
     if (scale < 2) scale = 2;
     if (scale > HD_TEXT_SCALE_MAX) scale = HD_TEXT_SCALE_MAX;
     return scale;
@@ -364,6 +379,11 @@ void HdText_NoteFontPage(const unsigned int* rgba, int width, int height)
     hd14_note_page(rgba, width, height);
 }
 
+unsigned int HdText_Sheet8x8Colour(void)
+{
+    return s_hd8Colour;
+}
+
 static int hd8_codepoint(int ch)
 {
     if (ch == 0x40) return 0xA9;   // the sheet's (c)
@@ -439,6 +459,7 @@ static int hd8_build(Hd8Atlas* a, int scale)
     free(cov);
     free(rgba);
     if (!ok) return 0;
+    Marni_DX()->SetTextureSmooth(tex);
     a->tex = tex;
     a->scale = scale;
     a->colour = s_hd8Colour;
@@ -607,6 +628,7 @@ int HdText_Print8x8(short x, short y, unsigned short brightness)
 #define HD14_OUTLINE     0.65f    // outline width, game pixels
 #define HD14_ATLAS_W     2048
 #define HD14_CELLS       2048    // page * 1024 + row * 18 + column
+#define HD14_LAB         (4 * 18)   // the laboratory's rows 14-17 follow as rows 18-21
 
 // The USA sheet's characters, index = row * 18 + column from v 28. 0 = none
 // (blank, or a controller button the sheet keeps). Two characters share a
@@ -758,6 +780,45 @@ struct Hd14Cell {
     unsigned short cp[2];
 };
 
+// The cell a glyph's bytes draw (hd14_cells' keys), or -1.
+static int hd14_key_of(int jpn, const unsigned char* b, int len)
+{
+    if (!jpn) return (len == 1 && b[0] < 144) ? b[0] : -1;
+    if (len == 1) return b[0];
+    if (b[0] == 0xF8) return (b[1] / 18 + 13) * 18 + b[1] % 18;
+    if (b[0] == 0xF9) return 1024 + (b[1] / 18) * 18 + b[1] % 18;
+    if (b[0] == 0xFA) return 1024 + (b[1] / 18 + 14) * 18 + b[1] % 18;
+    return -1;
+}
+
+// Port-only: the locale's data/font.json (LocaleText_CustomGlyphs) says which
+// character a cell holds in its font.webp; that character is drawn there,
+// replacing the built-in table's for the same cell.
+static int hd14_locale_cells(int jpn, Hd14Cell* out, int n, int max)
+{
+    enum { kMaxCustom = 512 };
+    static unsigned cps[kMaxCustom];
+    static unsigned char bytes[kMaxCustom][2];
+    static unsigned char lens[kMaxCustom];
+    const int count = LocaleText_CustomGlyphs(cps, bytes, lens, kMaxCustom);
+    for (int i = 0; i < count; i++) {
+        const int key = hd14_key_of(jpn, bytes[i], lens[i]);
+        if (key < 0 || cps[i] > 0xFFFF || cps[i] == 0x20) continue;
+        int at = -1;
+        for (int k = 0; k < n; k++) {
+            if (out[k].key == key) { at = k; break; }
+        }
+        if (at < 0) {
+            if (n >= max) continue;
+            at = n++;
+        }
+        out[at].key = key;
+        out[at].cp[0] = (unsigned short)cps[i];
+        out[at].cp[1] = 0;
+    }
+    return n;
+}
+
 static int hd14_cells(int jpn, Hd14Cell* out, int max)
 {
     int n = 0;
@@ -769,7 +830,7 @@ static int hd14_cells(int jpn, Hd14Cell* out, int max)
             out[n].cp[1] = kUsa14[i][1];
             n++;
         }
-        return n;
+        return hd14_locale_cells(jpn, out, n, max);
     }
     // The Japanese table: one byte = left page row b / 18; F8 nn = left page
     // rows 13-15; F9 nn = the kanji page rows 0-13, FA nn rows 14-17.
@@ -782,19 +843,19 @@ static int hd14_cells(int jpn, Hd14Cell* out, int max)
         else if (g.b0 == 0xF9)   { page = 1; row = g.b1 / 18;      col = g.b1 % 18; }
         else if (g.b0 == 0xFA)   { page = 1; row = g.b1 / 18 + 14; col = g.b1 % 18; }
         else continue;
-        out[n].key = page * 1024 + row * 18 + col;
+        out[n].key = page * 1024 + row * 18 + col + (g.lab ? HD14_LAB : 0);
         out[n].cp[0] = g.cp;
         out[n].cp[1] = 0;
         n++;
     }
-    return n;
+    return hd14_locale_cells(jpn, out, n, max);
 }
 
 static int hd14_build(void)
 {
     const HdFont* font = HdFont_Text14();
     if (font == NULL) return 0;
-    const int jpn = GetAssetVersion() != 0;
+    const int jpn = Locale_IsJapanese();
     const int scale = HdText_Scale();
     const float fs = jpn ? stbtt_ScaleForMappingEmToPixels(&font->info, HD14_JPN_EM * (float)scale)
                          : HD14_CAP * (float)scale / (float)font->capHeight;
@@ -934,6 +995,7 @@ static int hd14_build(void)
         free(glyphs);
         return 0;
     }
+    Marni_DX()->SetTextureSmooth(tex);
     for (int i = 0; i < HD14_CELLS; i++) s_hd14Cell[i] = -1;
     // The space: row 0's two blank cells (USA), the table's 0x20 (Japanese).
     memset(s_hd14Blank, 0, sizeof(s_hd14Blank));
@@ -975,7 +1037,7 @@ static int hd14_ready(void)
     static int checkedFrame = -1;
     if (s_hd14State == 1 && checkedFrame != g_numFramesPresented) {
         checkedFrame = g_numFramesPresented;
-        if (s_hd14Scale != HdText_Scale() || s_hd14Jpn != (GetAssetVersion() != 0) ||
+        if (s_hd14Scale != HdText_Scale() || s_hd14Jpn != (Locale_IsJapanese()) ||
             s_hd14BuiltFill != s_hd14Fill || s_hd14BuiltOutline != s_hd14Outline) {
             hd14_release();
         }
@@ -984,7 +1046,7 @@ static int hd14_ready(void)
     return s_hd14State == 1;
 }
 
-int HdText_Glyph14(int texU, int texV, int width, int height)
+int HdText_Glyph14(int texU, int texV, int width, int height, int lab)
 {
     if (height != 14 || !hd14_ready()) return -1;
     int key;
@@ -1000,6 +1062,8 @@ int HdText_Glyph14(int texU, int texV, int width, int height)
             const int u = texU - 256;
             if (u % 14 != 0 || u / 14 >= 18 || texV % 14 != 0 || texV / 14 >= 18) return -1;
             key = 1024 + (texV / 14) * 18 + u / 14;
+            // The last twelve cells are the same characters on both pages.
+            if (lab && key >= 1024 + 14 * 18 && key < 1024 + 14 * 18 + 0x3C) key += HD14_LAB;
         } else {
             if (texU % 14 != 0 || texU / 14 >= 18 || texV < 28 || (texV - 28) % 14 != 0) return -1;
             const int row = (texV - 28) / 14;

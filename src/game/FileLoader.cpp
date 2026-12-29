@@ -5,8 +5,63 @@
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
 #include "../system/HdTextures.h"   // HdTextures_NoteLoad (port-only)
+#include "../system/WebpImage.h"
 #include "FileLoader.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <vector>
+
+// ============================================================================
+// Port-only: a full-screen picture stored as WebP.
+//
+// The launcher can store the 320x240 16-bit pictures (title.pix, type00.tim,
+// ...) as lossless WebP under the same name. What the caller gets is the file
+// it asked for, rebuilt byte for byte: a .pix is the bare pixels, a .tim has
+// the 20-byte header all of these share, and bit 15 of each pixel travels as
+// alpha 254. Returns the size, 0 when there is no such WebP.
+// ============================================================================
+#define SCREEN_W 320
+#define SCREEN_H 240
+
+static size_t LoadScreenWebp(const char* path, void* buffer)
+{
+    const char* dot = strrchr(path, '.');
+    if (dot == NULL) return 0;
+    const bool tim = _stricmp(dot, ".tim") == 0;
+    if (!tim && _stricmp(dot, ".pix") != 0) return 0;
+
+    char resolved[300];
+    char normalized[300];
+    if (!ResolveAssetAlternate(path, ".webp", resolved, sizeof(resolved))) return 0;
+    size_t size = 0;
+    void* file = plat_file_read_all(plat_normalize_path(resolved, normalized, sizeof(normalized)),
+                                    &size);
+    if (file == NULL) return 0;
+    std::vector<unsigned char> rgba;
+    int w = 0, h = 0;
+    const bool ok = WebpDecodeRGBA((const unsigned char*)file, size, &rgba, &w, &h);
+    free(file);
+    if (!ok || w != SCREEN_W || h != SCREEN_H) return 0;   // some other picture
+
+    unsigned char* out = (unsigned char*)buffer;
+    if (tim) {
+        static const unsigned char kHeader[20] = { 0x10, 0, 0, 0, 0x02, 0, 0, 0, 0x0C, 0x58,
+                                                   0x02, 0, 0,    0, 0, 0, 0x40, 0x01, 0xF0, 0 };
+        memcpy(out, kHeader, sizeof(kHeader));
+        out += sizeof(kHeader);
+    }
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+        const unsigned char* p = &rgba[(size_t)i * 4];
+        unsigned int c = p[3] == 254 ? 0x8000u : 0u;
+        for (int k = 0; k < 3; k++) c |= ((p[k] * 31u + 127u) / 255u) << (5 * k);
+        *out++ = (unsigned char)c;
+        *out++ = (unsigned char)(c >> 8);
+    }
+    const size_t total = (size_t)(out - (unsigned char*)buffer);
+    HdTextures_NoteLoad(buffer, total, path);
+    return total;
+}
 
 // ============================================================================
 // LoadFile - Load a game asset file into memory (0x00411e10)
@@ -23,6 +78,8 @@ size_t LoadFile(const char* path, void* buffer, unsigned char flags)
     // Paths arrive already rooted at GAME_DATA_ROOT (see system/AssetPath.h).
     // ResolveAssetRoot remaps that compile-time root to the config-selected one
     // (config.ini [Assets] Version), a no-op unless the JPN tree is active.
+    if (const size_t webp = LoadScreenWebp(path, buffer)) return webp;   // port-only
+
     char resolved[260];
     const char* filePath = ResolveAssetRoot(path, resolved, sizeof(resolved));
 

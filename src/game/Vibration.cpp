@@ -6,7 +6,11 @@
 #include "../Globals.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
+#include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
+#include <set>
+#include <string>
 
 namespace {
 
@@ -149,6 +153,36 @@ void Vib_Update(int paused)
 // ---------------------------------------------------------------------------
 static int s_roomIsDualShock = 0;
 
+// The base tree's rooms the launcher grafted the Dual Shock's vibration into,
+// <tree>/VIBRATION.TXT: one file name without extension a line, ';' a comment.
+static const std::set<std::string>& GraftedRooms(void)
+{
+    static std::set<std::string> s_rooms;
+    static bool s_read = false;
+    if (s_read) return s_rooms;
+    s_read = true;
+    char path[300];
+    char norm[300];
+    if (AssetSiblingPath(GetAssetTreeName(), "VIBRATION.TXT", path, sizeof(path)) == NULL) {
+        return s_rooms;
+    }
+    size_t size = 0;
+    char* text = (char*)plat_file_read_all(plat_normalize_path(path, norm, sizeof(norm)), &size);
+    if (text == NULL) return s_rooms;
+    std::string line;
+    for (size_t i = 0; i <= size; ++i) {
+        const char c = i < size ? text[i] : '\n';
+        if (c != '\n') {
+            if (!isspace((unsigned char)c)) line += (char)toupper((unsigned char)c);
+            continue;
+        }
+        if (!line.empty() && line[0] != ';') s_rooms.insert(line);
+        line.clear();
+    }
+    free(text);
+    return s_rooms;
+}
+
 void Vib_NoteRoomFile(const char* rdtPath)
 {
     // Whether the DC overlay came from the Dual Shock disc, probed once.
@@ -157,11 +191,14 @@ void Vib_NoteRoomFile(const char* rdtPath)
         s_overlayIsDualShock = AssetOverlayHasFile("DC", "DUALSHOCK.TXT") ? 1 : 0;
     }
     s_roomIsDualShock = 0;
-    if (!s_overlayIsDualShock || rdtPath == NULL) return;
     char key[260];
-    if (AssetSourceKey(rdtPath, key, sizeof(key)) != NULL &&
-        key[0] == 'D' && key[1] == 'C' && key[2] == '/') {
-        s_roomIsDualShock = 1;
+    if (rdtPath == NULL || AssetSourceKey(rdtPath, key, sizeof(key)) == NULL) return;
+    if (key[0] == 'D' && key[1] == 'C' && key[2] == '/') {
+        s_roomIsDualShock = s_overlayIsDualShock;
+    } else if (AssetKeyIsBaseTree(key)) {
+        std::string name = strrchr(key, '/') + 1;
+        for (size_t i = 0; i < name.size(); ++i) name[i] = (char)toupper((unsigned char)name[i]);
+        s_roomIsDualShock = GraftedRooms().count(name) ? 1 : 0;
     }
 }
 

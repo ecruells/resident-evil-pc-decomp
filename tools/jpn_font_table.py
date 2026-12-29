@@ -24,12 +24,18 @@
 # original bytes (`python tools/jpn_msg_decode.py verify`). The other 257 cells
 # are not used by any table in the executable - they are read from this font by
 # RDT room text - and were transcribed from the bitmap. Read them as good but not
-# proven; the ones worth a second look are R[16][15] (potamos radical, 潟 or
-# 滝) and R[13][7] (々 or a quote mark), neither of which any decoded string
-# reaches. Three cells the bitmap and a first transcription disagreed on were
+# proven, though every one the room text uses has been read in context
+# (R[16][15] is 滝: 滝の奥には何かがある). R[13][7] is a smaller second 々 no
+# text uses. Three cells the bitmap and a first transcription disagreed on were
 # settled by the decoded text: R[2][0] is 決 (not 洗), R[10][5] is 白 (白紙 -
-# "all pages are blank"), R[10][12] is 必 (必要ない), R[14][16] is 厳
-# (厳重にロックされている - "the door is tightly locked").
+# "all pages are blank"), R[10][12] is 必 (必要ない).
+#
+# THE LABORATORY'S KANJI. RIGHT rows 14-17 (the 0xFA glyphs) are not fixed:
+# Biohazard.exe 0x0044C390, run when a stage starts, loads Pbfont3n.tim over the
+# right page in stage 5 (g_stageId 4) and Pbfont1.tim again on the way out. The
+# rows it swaps are the PS1's data\FONT02.PIX (FONT01.PIX is what FONT.TIM
+# holds). LAB below is that second set, so 0xFA 0x10 is 属 in the mansion
+# (配属されました) and 厳 in the laboratory (厳重にロックされている).
 
 # Multi-codepoint cells are spelled out; they are single 14x14 glyphs.
 LEFT = [
@@ -129,21 +135,35 @@ RIGHT = [
          '頼落力硫料理流立'),
     # row 13
     ['裏', '令', '連', '練', '路', '話', '…',
-     '々', '夕', '溶', '液', '絡', '四', '六',
+     None, '々', '溶', '液', '絡', '四', '六',
      '角', '抜', '所', '同'],
     # row 14 - 0xFA nn with nn = 0..17
     list('久階計月告索女習準充'
-         '社喋傷受冗製厳巣'),
+         '社喋傷受冗製属巣'),
     # row 15 - 0xFA nn with nn = 18..35
     list('多短対断談治仲丸点堂'
-         '度内念判品怖基油'),
+         '度内念判品怖墓油'),
     # row 16 - 0xFA nn with nn = 36..53
     list('療送枯願玉遇固根好天'
-         '紫星神情遣潟答緑'),
+         '紫星神情遭滝答緑'),
     # row 17 - 0xFA nn with nn = 54..71
-    ['息', '二', '十', '西', '東', None, '未',
+    ['息', '=', '+', '西', '東', None, '未',
      '誌', '証', '番', '有', '化', '学', '長',
      '警', '資', '植', '絵'],
+]
+
+
+# RIGHT rows 14-17 while the game is in the laboratory (stage 5): FONT02.PIX.
+# Its last twelve cells are the same as RIGHT's.
+LAB = [
+    list('委運映横汚解顔覚緊級'
+         '近極泣議貴愚厳欠'),
+    ['勇', '径', '広', '孔', '故', '公', '獄',
+     '際', '常', None, '場', None, '焼', '趣',
+     '弱', '姿', '主', '責'],
+    list('世測第態貸団超伝隷詫'
+         '都届能爆半非兵歩'),
+    ['法', '防', None, '命', '野', '招'] + RIGHT[17][6:],
 ]
 
 
@@ -154,7 +174,9 @@ def left_index(row, col):
 def encode_cell(page, row, col):
     """Return the byte sequence that selects LEFT/RIGHT[row][col]."""
     if page == 'L':
-        if row < 14:
+        # Row 13 runs past the one-byte codes: 0xF8 up are the prefixes, so its
+        # last four cells (the dash halves, 「 and 」) are 0xF8 0x0E..0x11.
+        if row * 18 + col < 0xF8:
             return bytes([row * 18 + col])
         return bytes([0xF8, (row - 13) * 18 + col])
     if row < 14:
@@ -190,4 +212,15 @@ def build_map():
     m[','] = m['、']
     m[';'] = m['、']
     m['\\'] = m['/']
+    return m
+
+
+def build_lab_map():
+    """char -> byte sequence of the glyphs only the laboratory's page has."""
+    m = {}
+    for r, rowv in enumerate(LAB):
+        for c, ch in enumerate(rowv):
+            if ch and ch != RIGHT[14 + r][c]:
+                m[ch] = encode_cell('R', 14 + r, c)
+    assert not set(m) & set(build_map())
     return m

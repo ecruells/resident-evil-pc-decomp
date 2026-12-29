@@ -50,7 +50,7 @@ versions stay in use.
 |---|---|---|
 | `Enemy/EM1016.EMD`, `EM1116.EMD` | the Tick (Chris / Jill model block) | **migrated, selected by Phase B** |
 | `Enemy/EM1017.EMD`, `EM1117.EMD` | Zombie Wesker | **migrated, selected by Phase B** |
-| `Enemy/EM1060.EMD`, `EM1061.EMD` (Chris), `EM1160.EMD`, `EM1161.EMD` (Jill) | the Saturn's two alternate outfits per character (disc `EM1030`/`EM1032`, `EM1031`/`EM1033`), **renamed** — the disc's names are the OG's and DC's own outfit files | **migrated (always)**; selected at model-table index 28 / 29 in genuine Saturn mode, never in a borrowed Battle run (`saturn/SaturnModels.h`). The room 11C wardrobe that sets them is Saturn **code**, not the RDT event: handler 9 is overridden (`GAME5 0x060490B8`, player yaw picks the mannequin, its own global messages 62-64) and the "yes" is post-action 10/4 (`0x0605CA84`). The port carries it as **data** instead: the migrator always writes `Stage1/ROOM11C0/1.RDT` and `Stage6/ROOM61C0/1.RDT` patched (`core/SaturnWardrobe.cpp`, reference `tools/saturn_wardrobe_rdt.py`, `check` compares the migrated files): area 4 → event 0 (outfit 2, flags 112+113), area 5 → new event 3 (outfit 1, flag 112), the Saturn's three texts as room messages 3-5, DC-style toggle back to the default. The yaw choice becomes an area choice. **Play-tested OK 2026-10-05**: both Saturn outfits and the change back |
+| `Enemy/EM1060.EMD`, `EM1061.EMD` (Chris), `EM1160.EMD`, `EM1161.EMD` (Jill) | the Saturn's two alternate outfits per character (disc `EM1030`/`EM1032`, `EM1031`/`EM1033`), **renamed** — the disc's names are the OG's and DC's own outfit files | **migrated (always)**; selected at model-table index 28 / 29 in genuine Saturn mode, never in a borrowed Battle run (`saturn/SaturnModels.h`). The room 11C wardrobe that sets them is Saturn **code**, not the RDT event: handler 9 is overridden (`GAME5 0x060490B8`, player yaw picks the mannequin, its own global messages 62-64) and the "yes" is post-action 10/4 (`0x0605CA84`). The port carries it as **data** instead: the launcher always writes `Stage1/ROOM11C0/1.RDT` and `Stage6/ROOM61C0/1.RDT` patched (`core/SaturnWardrobe.cpp`, reference `tools/saturn_wardrobe_rdt.py`, `check` compares the migrated files): area 4 → event 0 (outfit 2, flags 112+113), area 5 → new event 3 (outfit 1, flag 112), the Saturn's three texts as room messages 3-5, DC-style toggle back to the default. The yaw choice becomes an area choice. **Play-tested OK 2026-10-05**: both Saturn outfits and the change back |
 | `Stage1..7/ROOM*.RDT`, `RC*.pak` | every other campaign room and background | **migrated, optional** ("All rooms and backgrounds"); 141 of 348 rooms differ from the PC's by its script patches |
 | `Sound/<Bgm_xx>` | every campaign BGM, rendered from `BGM<group>.CDP` under the PC's file names | **migrated, optional** ("All room BGM"); no code change |
 | `Stage8/ROOM8010..80F0.RDT` | the 15 Battle Game arenas, decoded | **migrated**, and the first one is now loaded (Phase C.1) |
@@ -122,7 +122,7 @@ incomplete tree. The DC's miss log stays exactly as it was.
 - **Play-tests (2026-09-28)**: the Tick in ROOM604 and Zombie Wesker in ROOM505
   (several at once), swapped in for `EM1106` / `EM1101`. Trap noted: the model
   table is per character — Chris loads `EM10xx`, Jill `EM11xx`.
-- **Asset migrator, Sega Saturn tab** (`tools/asset_migrator`): writes
+- **Saturn import** (the launcher's `src/core/SaturnOverlay.cpp`): writes
   `<target>/SATURN/` (the four models + the 15 arenas + `SATURN.TXT`). The C++
   converter is byte-identical to the Python one; confirmed working by the user.
 - **Phase A — `Mode=SATURN`**: `g_bSaturnMode` beside `g_bDcMode`
@@ -154,17 +154,17 @@ incomplete tree. The DC's miss log stays exactly as it was.
     is re-raised as the second one by the Saturn's release cutscene, triggered
     at the lab terminal. Hooks in `Tyrant.cpp` (init, state 3, end of update);
     see §4.3.
-  * `tools/saturn_bss_to_pak.py` + `core/SaturnBss.cpp`: the Saturn's `.BSS`
+  * The launcher's `tools/saturn_bss_to_pak.py` + `core/SaturnBss.cpp`: the Saturn's `.BSS`
     (320×240 8 bpp + a per-camera 256-entry RGB555 palette, LZ77, 8×8 cells)
     converted into PC background paks, and `--verify` to find which rooms the
     Saturn re-drew. `SATURN/Stage5/RC5130..5137.pak` is the result.
-  * Migrator: a "Laboratory Tyrant room backgrounds" checkbox; the paks are
+  * Launcher: the Laboratory Tyrant room backgrounds; the paks are
     checked by decoding them again through the game's own LZW and matching the
     TIM header, not by re-running the encoder. C++ and Python outputs are
     byte-identical for all eight.
 - **Phase D, part 2 — the room's objects** (2026-09-29): the Saturn's per-room
   `OBnn.DAT` table (§4.4). Omodel slots 1-3 have no model on the Saturn and are
-  not drawn; slot 0 is `OB80`, converted by the migrator
+  not drawn; slot 0 is `OB80`, converted by the launcher
   (`core/SaturnObModel.cpp`) into a TMD + TIM embedded in the migrated
   `SATURN/Stage5/ROOM5130.RDT` / `ROOM5131.RDT`, shown until flag `0x72`.
 - **Play-test (2026-09-29, the user)**: Chris, lab Tyrant room — the first Tyrant
@@ -455,7 +455,7 @@ open; the Battle Game's music is in (below).
   `SATURN_VERSION_ANALYSIS.md` §6a. The headless renderer produces the three tracks,
   and its key-on registers match the running game's SCSP, but the rendered WAVs
   have not yet been listened to in a game session.
-  - **Migrator:** the Saturn tab's "Battle Game music" renders
+  - **Launcher:** the Saturn import renders
     `SATURN/Sound/Bgm_58` (`BATTLE.CDP` song 0, the arena loop),
     `Bgm_59` (song 1, the end-of-run fanfare), `Bgm_24`
     (`BGM34B.CDP` song 2, the arena 15 Tyrant loop) and `Bgm_5a`
@@ -471,7 +471,7 @@ open; the Battle Game's music is in (below).
     group `0x34` channel 2 (`Bgm_24`, not the PC whole-file `Bgm_24`).
     After the Tyrant, the fanfare plays
     once (`bgm_play_group_channel(0x40, 1)`, GAME5 `0x06088BDE`).
-  - **Required in-game play-test:** migrate with the Saturn tab (music checked), run a Battle Game:
+  - **Required in-game play-test:** import a Saturn disc with the launcher, run a Battle Game:
     arena 1 is the save-room music, arena 2 starts the Saturn battle theme and
     it carries on across arenas 2-4 without restarting, arena 5 changes, ...,
     arena 15 the Tyrant theme, then the fanfare. Without the migrated files the
@@ -519,7 +519,7 @@ open; the Battle Game's music is in (below).
      script (`saturn_tyrant_battle_init` / `_update`). Its music is the stock
      `Bgm_24`: the `Bgm_24` override is removed (the Saturn plays the
      stock theme; the override only made the arena silent when the file had not
-     been migrated - the overlay predated the migrator entry).
+     been migrated - the overlay predated that import).
   4. *End of run* - black background (standalone screen mode, room sprites
      off), the orbit camera from GAME5 state 4, the fanfare, then the results:
      score screen -> ranking with in-place name entry ("AAA") -> save prompt ->
@@ -541,7 +541,7 @@ open; the Battle Game's music is in (below).
      in any fight arena; `saturn_omodel_has_no_model` now answers from it.
   3. *The results screens are the Saturn's own*: backdrop BMP, both fonts, the
      label strips and palettes come from `BATTLE.BIN` / `WAPON3.BIN` (the
-     migrator's Saturn tab now copies both into `SATURN/Data`), laid out at the
+     launcher now copies both into `SATURN/Data`), laid out at the
      cells RANKING.PRG writes, with the 8-frame white/yellow flicker. The ammo
      and spray counts are the Saturn's counters (start totals, -1 per shot and
      per heal), not the inventory. Records keep their time in frames (the file
@@ -558,7 +558,7 @@ Still to do:
 2. The score/ranking screens' exact colours, the name-entry character set and
    the save prompt's wording are not read from `RANKING.PRG` yet.
 3. Other Saturn audio: the campaign BGM arrangement, SE banks, room PCM banks,
-   `BATTLE.BIN`'s four unverified streams. (The Tick's exclusive sounds: rendered from `SE308.CDP` as `Tk_*` and loaded over the Hunter's `He_*` slots 0-7, and slot 8 for the stab, in stage 2 by `saturn_tick_snd_name`. **The slot → song mapping is the bank's own table, not "song = slot"** (that first guess played a door-like thud for the footstep): `Snd_em(n)` looks up key `0x0800+n` in the 8-byte records at `SE308.CDP +0x800` (loaded to `0x002E8430`), song = id − 768, giving slots 0-8 → songs 9 10 5 8 6 3 4 7 16. Fixed 2026-10-04; re-run the Saturn tab or `re1am_selftest saturn <image> <target>` to regenerate — the creatures, outfits, arenas, Tyrant room and Battle/Tick sound are always written now; untested in game.)
+   `BATTLE.BIN`'s four unverified streams. (The Tick's exclusive sounds: rendered from `SE308.CDP` as `Tk_*` and loaded over the Hunter's `He_*` slots 0-7, and slot 8 for the stab, in stage 2 by `saturn_tick_snd_name`. **The slot → song mapping is the bank's own table, not "song = slot"** (that first guess played a door-like thud for the footstep): `Snd_em(n)` looks up key `0x0800+n` in the 8-byte records at `SE308.CDP +0x800` (loaded to `0x002E8430`), song = id − 768, giving slots 0-8 → songs 9 10 5 8 6 3 4 7 16. Fixed 2026-10-04; re-run the Saturn import (`relauncher_cli saturn <image> <target>`) to regenerate — the creatures, outfits, arenas, Tyrant room and Battle/Tick sound are always written now; untested in game.)
 4. The Saturn's own title-menu art (above).
 
 ### Phase D — the room props and the lab's second Tyrant
@@ -647,11 +647,11 @@ a port decision):
 - The Tyrant init's Battle Game branch (`0x060746A2`) — part of Phase C.
 - Remaining Saturn audio (`CD_PACK` campaign BGM/SE and room PCM, `X68 SSCONV`
   `.BIN` banks, and the Tick's exclusive sounds). The Battle Game's own tracks
-  are migrated by the Saturn tab (§3).
-- Optional: the `BM60` title/ending art. (`MOVIE.CPK` is migrated by the
-  Saturn tab's FMV option; `SATURN_VERSION_ANALYSIS.md` §6.)
+  are migrated by the launcher (§3).
+- Optional: the `BM60` title/ending art. (The launcher does not
+  import `MOVIE.CPK`; `SATURN_VERSION_ANALYSIS.md` §6.)
 
-Any Saturn asset goes through the asset migrator, converted to a format the PC
+Any Saturn asset goes through the Decomp Launcher, converted to a format the PC
 engine reads as it is (uncompressed); the game never decodes Saturn data.
 
 ---
@@ -745,7 +745,7 @@ for this room.
 
 The Saturn's `.BSS` is 320×240 **8 bpp** with a per-camera 256-entry RGB555
 palette; the PC's background pak is one 16 bpp TIM inside the game's own LZW.
-`tools/saturn_bss_to_pak.py --verify` decodes every Saturn camera frame, decodes
+The launcher's `tools/saturn_bss_to_pak.py --verify` decodes every Saturn camera frame, decodes
 the PC pak for the same room **and camera** through `unpack_pakfile_`'s format,
 and reports the frames whose luma differs by more than 16 on more than 5 % of
 pixels (the Saturn's palette runs a step dimmer, so an unnormalised comparison
@@ -893,7 +893,7 @@ handle (registry `0x0609FF80` + 40·(1+slot), `+28`) and is never drawn. For
   (-4, 1.5, 0) at `0x06068616`, scale (24, 44, 64) at `0x06068878`, rotation
   (0, 0x2580, 0) at `0x06068A00` (also read back live at the draw,
   `0x060386D0`), drawn as T_rec·R_rec·S·T_obj·R_obj, SGL unit = PS1/4. The
-  asset migrator (`core/SaturnObModel.cpp`) bakes that into a PS1 TMD of
+  Decomp Launcher (`core/SaturnObModel.cpp`) bakes that into a PS1 TMD of
   mode-0x34 triangles in both windings (SGL Dual_Plane vs. the PC back-face
   cull) plus a flat 8 bpp TIM of palette entry 0 (`0x0001`), appends both to
   the migrated ROOM5130.RDT and points `object_models[0]` at them; projected
@@ -951,7 +951,7 @@ Overlaying the room removes it in Saturn mode; OG and DC still run it.
   is gated on `g_bSaturnMode` or a Saturn-owned flag. The engine support already
   added (multi-page textures, buffer headroom) is inert for stock assets.
 - The base trees `assets/USA/` and `assets/JPN/` are never written to by the
-  migrator; `SATURN/` is the mode's own content.
+  launcher; `SATURN/` is the mode's own content.
 - `docs/MEMORY_LAYOUT.md` before any new global; add it to
   `ResetGameStateBlock()` if it lands in `0x00be41e0..0x00be9620`.
 - Comment the original address of every function rewritten and every global

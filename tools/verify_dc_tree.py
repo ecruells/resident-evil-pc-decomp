@@ -56,7 +56,7 @@ def check_coverage(base):
     base_root = os.path.join(REPO, 'assets', base)
     dc_root = os.path.join(REPO, 'assets', 'DC')
     if not os.path.isdir(dc_root):
-        print('   assets/DC does not exist - run tools/port_dc_assets.py')
+        print('   assets/DC does not exist - import a Director\'s Cut disc with the launcher')
         return ['assets/DC missing']
     problems = []
     for folder in sorted(os.listdir(base_root)):

@@ -6,6 +6,7 @@
 #include "../marni/MarniSystem.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
+#include "../system/HdTextures.h"
 #include "FileLoader.h"
 
 #include <cstdio>
@@ -325,6 +326,11 @@ bool BuildBioTexture(const BYTE* data, size_t size)
         s_bioPixels[i] = PsxColor(palette[index], true);
     }
     s_bioTexture = MARNI_NULL_HANDLE;
+    // Port-only: named after its file, so the locale's data/BIO.webp (or an
+    // HD picture) replaces it (system/HdTextures.h).
+    char hdKey[160];
+    HdSourceScope hd(HdTextures_KeyForPath(GAME_DATA_ROOT "data\\bio.tim", hdKey, sizeof(hdKey)),
+                     256, 68);
     return MarniCreateTexture(256, 68, 32, s_bioPixels, &s_bioTexture) == TRUE;
 }
 
@@ -445,8 +451,16 @@ BOOL Ps1EndingCredits_Begin(int endingId, int characterId)
     s_videoCanRender = FALSE;
     s_active = TRUE;
 
-    if (!MarniCreateTexture(256, s_stripCount * kAtlasStride, 32,
-                            s_atlas.data(), &s_stripTexture)) {
+    // Port-only: the atlas is named after the .stf it is cut from, so the
+    // locale's data/STAFF.webp / STAFF2.webp (the atlas as DumpTextures writes
+    // it) or an HD picture replaces it (system/HdTextures.h).
+    char hdKey[160];
+    HdTextures_KeyForPath(staffPath, hdKey, sizeof(hdKey));
+    HdTextures_BeginSource(hdKey, 256, s_stripCount * kAtlasStride);
+    const BOOL atlasMade = MarniCreateTexture(256, s_stripCount * kAtlasStride, 32,
+                                              s_atlas.data(), &s_stripTexture);
+    HdTextures_EndSource();
+    if (!atlasMade) {
         dbg_printf("[credits] texture creation failed\n");
         Ps1EndingCredits_End();
         return FALSE;

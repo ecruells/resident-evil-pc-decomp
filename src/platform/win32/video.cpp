@@ -6,7 +6,7 @@
 //           window themselves, so plat_video_tick() does nothing and the
 //           original cut points (frame numbers at the AVI's 10 fps) apply.
 //   other   Media Foundation Source Reader (H.264/AAC .mp4 from
-//           tools/str_to_video.py). Like the Linux ffmpeg backend, this one
+//           the Decomp Launcher). Like the Linux ffmpeg backend, this one
 //           decodes frames into a MarniDX texture and draws it as a
 //           full-screen quad; the movie audio is decoded to PCM up front and
 //           played through waveOut, whose play cursor is the video clock.

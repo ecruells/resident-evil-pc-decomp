@@ -1266,8 +1266,8 @@ static void voice_load_and_play(unsigned int id)
         return;
     }
 
-    // Port-added: a PS1-only voice clip, voice\P<row>_<id>.wav, which the asset
-    // migrator writes where the PS1 plays audio at this id that no PC file
+    // Port-added: a PS1-only voice clip, voice\P<row>_<id>.wav, which the Decomp
+    // Launcher writes where the PS1 plays audio at this id that no PC file
     // holds - an id sharing its name with a different clip (stage 0 ids 99
     // and 116 are both "V007_0d" and are not the same line), or an id whose
     // PC name record is empty (stage 4 ids 181/182). `row` is the first table

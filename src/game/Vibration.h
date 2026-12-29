@@ -42,7 +42,7 @@ void Vib_Update(int paused);
 //        (`reset` != 0 clears every effect first)
 //   0x52 [op, -]                                    Vib_Reset     0x800491dc
 // The PC release uses 0x4F/0x50 for its costume commands, so these apply only
-// to a room read from a DC overlay the asset migrator built from the Dual
+// to a room read from a DC overlay the Decomp Launcher built from the Dual
 // Shock disc (it leaves DC/DUALSHOCK.TXT there). The room loader reports each
 // room file here.
 void Vib_NoteRoomFile(const char* rdtPath);

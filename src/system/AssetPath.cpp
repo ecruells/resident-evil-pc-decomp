@@ -58,7 +58,58 @@ static char s_saveRoot[260] = "";
 // so two ".\assets\JPN\" literals have different addresses and a pointer
 // comparison would report USA even when JPN is selected. Content comparison is
 // the safe alternative, but an explicit flag is unambiguous.
-static int s_assetIsJpn = 0;
+//
+// s_versionJpn is what config.ini [Assets] Version asked for; s_tree is the
+// tree actually read, which is BIO whenever that folder exists (port-added:
+// the unified base tree, docs/LOCALIZATION.md) and the configured USA / JPN
+// tree only without it - a retail install or a hand-copied PC tree.
+static int s_versionJpn = 0;
+static int s_tree = ASSET_TREE_USA;
+
+#if !defined(_WIN32)
+#define ROOT_BIO "./assets/BIO/"
+#elif defined(_DEBUG)
+#define ROOT_BIO ".\\assets\\BIO\\"
+#else
+#define ROOT_BIO ".\\bio\\"
+#endif
+
+static const char* TreeFolder(int tree)
+{
+    return tree == ASSET_TREE_BIO ? "BIO" : (tree == ASSET_TREE_JPN ? "JPN" : "USA");
+}
+
+// "<base>/<tree>/" (or the compile-time form with no base) into `out`.
+static void ComposeTreeRoot(int tree, char* out, size_t outSize)
+{
+    if (s_base[0] == '\0') {
+        sprintf_s(out, outSize, "%s",
+                  tree == ASSET_TREE_BIO ? ROOT_BIO : (tree == ASSET_TREE_JPN ? ROOT_JPN : ROOT_USA));
+    } else {
+        sprintf_s(out, outSize, "%s%c%s%c", s_base, PATH_SEP, TreeFolder(tree), PATH_SEP);
+    }
+}
+
+static void IgnoreDirEntry(const char*, BOOL, void*) {}
+
+// A BIO tree counts when its Data folder can be listed: an empty BIO/ left by
+// an interrupted migration must not hide a working USA/ or JPN/ tree.
+static int BioTreePresent(void)
+{
+    char root[260];
+    ComposeTreeRoot(ASSET_TREE_BIO, root, sizeof(root));
+    char data[280];
+    if (sprintf_s(data, sizeof(data), "%sData", root) < 0) return 0;
+    char norm[300];
+    return plat_dir_list(plat_normalize_path(data, norm, sizeof(norm)), IgnoreDirEntry, NULL) ? 1
+                                                                                                : 0;
+}
+
+static void SelectTree(void)
+{
+    s_tree = BioTreePresent() ? ASSET_TREE_BIO
+                              : (s_versionJpn ? ASSET_TREE_JPN : ASSET_TREE_USA);
+}
 
 // Content-mode overlay (config.ini [Game] Mode), searched BEFORE the base tree.
 // An empty name / NULL root means OG: no overlay, and ResolveAssetRoot then
@@ -192,12 +243,12 @@ static int FallbackIsExpected(const char* tail)
 // are compiled against it and patched by character index) valid.
 static void ComposeAssetRoot(void)
 {
-    if (s_base[0] == '\0') {
-        s_assetRoot = s_assetIsJpn ? ROOT_JPN : ROOT_USA;
+    SelectTree();
+    if (s_base[0] == '\0' && s_tree != ASSET_TREE_BIO) {
+        s_assetRoot = s_tree == ASSET_TREE_JPN ? ROOT_JPN : ROOT_USA;
         return;
     }
-    sprintf_s(s_assetRootBuf, sizeof(s_assetRootBuf), "%s%c%s%c",
-              s_base, PATH_SEP, s_assetIsJpn ? "JPN" : "USA", PATH_SEP);
+    ComposeTreeRoot(s_tree, s_assetRootBuf, sizeof(s_assetRootBuf));
     s_assetRoot = s_assetRootBuf;
 }
 
@@ -207,14 +258,6 @@ static void ComposeAssetRoot(void)
 // the base tree is ".\usa\" / "./assets/USA/".
 static void ComposeModeRoot(const char* mode, char* out, size_t outSize)
 {
-    // Port-only: the Japanese Saturn release ("Bio Hazard") has its own overlay
-    // folder. Its rooms carry Japanese text in the Biohazard.exe encoding, which
-    // only reads right against the JPN tree's data\FONT.TIM, so with that tree
-    // selected the SATURN mode reads SATURN_JPN - the folder the asset migrator
-    // writes that disc to - and the USA Saturn overlay is never mixed with it.
-    if (s_assetIsJpn && _stricmp(mode, "SATURN") == 0) {
-        mode = "SATURN_JPN";
-    }
     if (s_base[0] != '\0') {
         sprintf_s(out, outSize, "%s%c%s%c", s_base, PATH_SEP, mode, PATH_SEP);
     } else {
@@ -255,15 +298,15 @@ int AssetOverlayHasFile(const char* mode, const char* relPath)
 int AssetBaseHasFile(int jpn, const char* relPath)
 {
     if (relPath == NULL) return 0;
-    if (jpn < 0) jpn = s_assetIsJpn;
+    // The tree that language would run on: BIO serves every language, the
+    // legacy trees one each.
+    const int tree = (jpn < 0 || s_tree == ASSET_TREE_BIO)
+                         ? s_tree
+                         : (jpn ? ASSET_TREE_JPN : ASSET_TREE_USA);
+    char root[260];
+    ComposeTreeRoot(tree, root, sizeof(root));
     char candidate[300];
-    int n;
-    if (s_base[0] == '\0') {
-        n = sprintf_s(candidate, sizeof(candidate), "%s%s", jpn ? ROOT_JPN : ROOT_USA, relPath);
-    } else {
-        n = sprintf_s(candidate, sizeof(candidate), "%s%c%s%c%s",
-                      s_base, PATH_SEP, jpn ? "JPN" : "USA", PATH_SEP, relPath);
-    }
+    const int n = sprintf_s(candidate, sizeof(candidate), "%s%s", root, relPath);
     if (n < 0) return 0;
     char probeBuf[300];
     FILE* fp = fopen(plat_normalize_path(candidate, probeBuf, sizeof(probeBuf)), "rb");
@@ -362,14 +405,18 @@ void SetAssetVersion(const char* version)
     if (version != NULL &&
         (version[0] == 'J' || version[0] == 'j') &&
         (version[1] == 'P' || version[1] == 'p')) {
-        s_assetIsJpn = 1;
+        s_versionJpn = 1;
     }
     else {
-        s_assetIsJpn = 0;
+        s_versionJpn = 0;
     }
     ComposeAssetRoot();
-    // The SATURN overlay's folder depends on the region (ComposeModeRoot).
     ComposeOverlayRoot();
+}
+
+int GetAssetVersionSetting(void)
+{
+    return s_versionJpn;
 }
 
 const char* GetAssetRoot(void)
@@ -377,9 +424,41 @@ const char* GetAssetRoot(void)
     return s_assetRoot;
 }
 
-int GetAssetVersion(void)
+int GetAssetTree(void)
 {
-    return s_assetIsJpn;
+    return s_tree;
+}
+
+const char* GetAssetTreeName(void)
+{
+    return TreeFolder(s_tree);
+}
+
+int AssetTreeIsPresent(int tree)
+{
+    if (tree == ASSET_TREE_BIO) return BioTreePresent();
+    char root[260];
+    ComposeTreeRoot(tree, root, sizeof(root));
+    char data[280];
+    if (sprintf_s(data, sizeof(data), "%sData", root) < 0) return 0;
+    char norm[300];
+    return plat_dir_list(plat_normalize_path(data, norm, sizeof(norm)), IgnoreDirEntry, NULL) ? 1
+                                                                                                : 0;
+}
+
+int AssetKeyIsBaseTree(const char* key)
+{
+    if (key == NULL || key[0] == '\0' || key[1] == '\0' || key[2] == '\0' || key[3] != '/') {
+        return 0;
+    }
+    return _strnicmp(key, "BIO", 3) == 0 || _strnicmp(key, "USA", 3) == 0 ||
+           _strnicmp(key, "JPN", 3) == 0;
+}
+
+void AssetPath_LocaleChanged(void)
+{
+    // Nothing in the asset roots depends on the language: every region's Saturn
+    // content is in the one SATURN folder, its text in the locales.
 }
 
 const char* AssetSiblingPath(const char* folder, const char* relPath,
@@ -404,18 +483,19 @@ static int ProbeFile(const char* candidate)
 }
 
 // ---------------------------------------------------------------------------
-// Port-added: the Director's Cut - Dual Shock Ver. soundtrack and movies.
-// The asset migrator puts them in <tree>/Sound/DUALSHOCK and
-// <tree>/Movie/DUALSHOCK of the base tree, under the names the game already
-// asks for, so they serve every mode. While a switch is on, a file there is
-// taken ahead of the overlay and of the tree's own Sound/ or Movie/ file.
+// Port-added: alternative soundtracks and the Dual Shock Ver.'s movies. The
+// launcher puts them in <tree>/Sound/alt/<NAME> and <tree>/Movie/DUALSHOCK of
+// the base tree, under the names the game already asks for, so they serve
+// every mode. A file there is taken ahead of the overlay and of the tree's own
+// Sound/ or Movie/ file.
 // ---------------------------------------------------------------------------
-static int s_dualShockMusic = 0;
+static char s_soundtrack[16] = "";
 static int s_dualShockMovies = 0;
 
-void SetAssetDualShock(int music, int movies)
+void SetAssetAlternates(const char* soundtrack, int movies)
 {
-    s_dualShockMusic = music ? 1 : 0;
+    strncpy(s_soundtrack, soundtrack != NULL ? soundtrack : "", sizeof(s_soundtrack) - 1);
+    s_soundtrack[sizeof(s_soundtrack) - 1] = '\0';
     s_dualShockMovies = movies ? 1 : 0;
 }
 
@@ -431,20 +511,23 @@ static size_t MatchTopFolder(const char* tail, const char* folder)
     return (tail[i] == '\\' || tail[i] == '/') ? i + 1 : 0;
 }
 
-// The DUALSHOCK copy of `tail` in the base tree, written to `out`, when that
-// switch is on and the file (or, for a .wav, the .ogg beside it - AudioFile
+// The alternative copy of `tail` in the base tree, written to `out`, when one
+// is selected and the file (or, for a .wav, the .ogg beside it - AudioFile
 // takes that one) exists. The unnormalized path is returned, like
 // ResolveAssetRoot's.
-static const char* ResolveDualShock(const char* tail, char* out, size_t outSize)
+static const char* ResolveAlternate(const char* tail, char* out, size_t outSize)
 {
     size_t n = 0;
-    if (s_dualShockMusic) n = MatchTopFolder(tail, "sound");
+    char folder[32] = "DUALSHOCK";
+    if (s_soundtrack[0] != '\0' && (n = MatchTopFolder(tail, "sound")) != 0) {
+        sprintf_s(folder, sizeof(folder), "alt%c%s", PATH_SEP, s_soundtrack);
+    }
     if (n == 0 && s_dualShockMovies) n = MatchTopFolder(tail, "movie");
     if (n == 0) return NULL;
 
     char candidate[300];
-    const int c = sprintf_s(candidate, sizeof(candidate), "%s%.*sDUALSHOCK%c%s", s_assetRoot,
-                            (int)n, tail, PATH_SEP, tail + n);
+    const int c = sprintf_s(candidate, sizeof(candidate), "%s%.*s%s%c%s", s_assetRoot,
+                            (int)n, tail, folder, PATH_SEP, tail + n);
     if (c < 0) return NULL;
     int there = ProbeFile(candidate);
     if (!there && c >= 4 && candidate[c - 4] == '.' && (candidate[c - 3] | 0x20) == 'w' &&
@@ -468,19 +551,22 @@ static const char* ResolveDualShock(const char* tail, char* out, size_t outSize)
 static size_t MatchRootForm(const char* path)
 {
 #if !defined(_WIN32)
-    static const char* kForms[] = { "./assets/USA/", "./assets/JPN/",
-                                    ".\\usa\\", ".\\jpn\\" };
+    static const char* kForms[] = { "./assets/USA/", "./assets/JPN/", "./assets/BIO/",
+                                    ".\\usa\\", ".\\jpn\\", ".\\bio\\" };
 #else
     // The JPN forms belong here too: GAME_DATA_ROOT_JPN paths (the JPN-only
     // document art in MainMenu.cpp) are compiled against them, and without a
     // match ResolveAssetRoot returns early - so those loads skipped the overlay
     // probe entirely on Windows, while the same paths resolved on Linux,
     // whose list always carried all four.
+    // The BIO forms too: the no-base BIO root is one of them, so a path built
+    // from GetAssetRoot() still gets the overlay probe.
     static const char* kForms[] = { ".\\assets\\USA\\", ".\\usa\\",
-                                    ".\\assets\\JPN\\", ".\\jpn\\" };
+                                    ".\\assets\\JPN\\", ".\\jpn\\",
+                                    ".\\assets\\BIO\\", ".\\bio\\" };
 #endif
     size_t matchLen = 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < (int)(sizeof(kForms) / sizeof(kForms[0])); i++) {
         size_t len = strlen(kForms[i]);
         if (len > matchLen && strncmp(path, kForms[i], len) == 0) {
             matchLen = len;
@@ -540,10 +626,18 @@ const char* AssetSourceKeyAlt(const char* path, const char* altExt,
     if (matchLen == 0) return NULL;
     const char* tail = path + matchLen;
 
+    // A full-screen .pix / .tim may be stored as .webp (LoadScreenWebp).
+    if (altExt == NULL) {
+        const char* ext = strrchr(tail, '.');
+        if (ext != NULL && (_stricmp(ext, ".pix") == 0 || _stricmp(ext, ".tim") == 0)) {
+            altExt = ".webp";
+        }
+    }
+
     // The same decision ResolveAssetRoot (and, with altExt,
     // ResolveAssetAlternate) makes: the overlay when it carries the file, the
     // base tree otherwise.
-    const char* tree = s_assetIsJpn ? "JPN" : "USA";
+    const char* tree = TreeFolder(s_tree);
     if (s_overlayRoot != NULL) {
         char candidate[300];
         bool there = sprintf_s(candidate, sizeof(candidate), "%s%s", s_overlayRoot, tail) >= 0 &&
@@ -556,8 +650,7 @@ const char* AssetSourceKeyAlt(const char* path, const char* altExt,
                     ProbeFile(candidate);
         }
         if (there) {
-            tree = (s_assetIsJpn && _stricmp(s_modeName, "SATURN") == 0) ? "SATURN_JPN"
-                                                                          : s_modeName;
+            tree = s_modeName;
         }
     }
 
@@ -588,11 +681,11 @@ const char* ResolveAssetRoot(const char* path, char* out, size_t outSize)
 
     const char* tail = path + matchLen;
 
-    // Port-added: the Dual Shock Ver. music / movies, when switched on, ahead
-    // of everything else (see ResolveDualShock).
-    if (s_dualShockMusic || s_dualShockMovies) {
-        const char* ds = ResolveDualShock(tail, out, outSize);
-        if (ds != NULL) return ds;
+    // Port-added: the selected soundtrack and the Dual Shock Ver.'s movies, ahead
+    // of everything else (see ResolveAlternate).
+    if (s_soundtrack[0] != '\0' || s_dualShockMovies) {
+        const char* alt = ResolveAlternate(tail, out, outSize);
+        if (alt != NULL) return alt;
     }
 
     // Content-mode overlay first (config.ini [Game] Mode). A non-OG mode ships
