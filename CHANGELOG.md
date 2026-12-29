@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.5.0](https://github.com/ecruells/resident-evil-pc-decomp/compare/residentevil-v1.4.3...residentevil-v1.5.0) (2026-12-29)
+
+
+### Features
+
+* **dcDualShock:** implemented DC DualShock ver. features support and import ([397e021](https://github.com/ecruells/resident-evil-pc-decomp/commit/397e021c1967573a489307ee2261624ef27a2bd2))
+* **game options:** input config menu rework ([9056e93](https://github.com/ecruells/resident-evil-pc-decomp/commit/9056e93625498a406f6687031c8c9d94bd76664c))
+* implement locales support and move out asset migrator to the new launcher repo ([9d9d254](https://github.com/ecruells/resident-evil-pc-decomp/commit/9d9d2546e62f741c6e22c2e0b2ffd4bafd5c7bff))
+* implements executable icon support ([7763c81](https://github.com/ecruells/resident-evil-pc-decomp/commit/7763c8184133b083c5edc13a9bfcd19057c70178))
+* new controller settings and config ([63d871b](https://github.com/ecruells/resident-evil-pc-decomp/commit/63d871b7da10f22829b4223c52be5a9593ce1b4a))
+* update current playing bgm when change soundtrack ([bb23ce3](https://github.com/ecruells/resident-evil-pc-decomp/commit/bb23ce397796fdcab23c33c7db05a8683546af95))
+* update resolution options up to 4k ([244895f](https://github.com/ecruells/resident-evil-pc-decomp/commit/244895fd7cdcbb19fb829280e7b6d66e706fc206))
+
+
+### Bug Fixes
+
+* game crashes when assets are missing ([8c7bc3c](https://github.com/ecruells/resident-evil-pc-decomp/commit/8c7bc3c1dae97fc996b05d49a4ff9943acfc7476))
+
 ## [1.4.3](https://github.com/ecruells/resident-evil-pc-decomp/compare/residentevil-v1.4.2...residentevil-v1.4.3) (2026-11-04)
 
 
