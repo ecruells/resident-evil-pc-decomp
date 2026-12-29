@@ -109,10 +109,10 @@ BYTE g_keyBindingData[32] = {
     'C',         // [11] → 0x43 action/confirm
     0,           // [12]
     'Z',         // [13] → 0x5a open menu
-    0,           // [14]
-    0,           // [15]
-    0,           // [16]
-    0,           // [17]
+    'E',         // [14] item viewer: turn right (port addition, 0 in the original)
+    'Q',         // [15] item viewer: turn left (port addition, 0 in the original)
+    'W',         // [16] item viewer: zoom in (port addition, 0 in the original)
+    'S',         // [17] item viewer: zoom out (port addition, 0 in the original)
     0,           // [18]
     0,           // [19]
     0,           // [20]
@@ -306,22 +306,6 @@ DWORD g_JoyRemapTbl[2][32] = {
         0x00000000, 0x00000000, 0x00000000, 0x00000000,
         0x00000000, 0x00000000, 0x00000000, 0x00000000
     }
-};
-
-// The original 1997 joystick ("Joy Def") layout, byte-identical to the
-// Player 2 initialiser above - keep the two in sync. InstallPadDefaultBindings
-// compares against this to decide whether a table is still the untouched
-// original (safe to replace with the port's pad defaults) or something the
-// player configured (never touched).
-const DWORD g_JoyRemapTblLegacyJoyDefault[32] = {
-    0x00001000, 0x00004000, 0x00008000, 0x00002000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000080, 0x00000040, 0x00000002, 0x00000010,
-    0x00000020, 0x00000001, 0x00000004, 0x00000008,
-    0x00000100, 0x00000800, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000
 };
 
 // 0x004d3f58 / 0x004d3fd8 - joystick remap backup tables.

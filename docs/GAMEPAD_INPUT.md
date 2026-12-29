@@ -121,46 +121,64 @@ instead.
 
 ---
 
-## 4. Default bindings
+## 4. controller.ini: pad kinds and layouts
 
-`g_JoyRemapTbl[1]` as shipped in 1997 has **no options (`0x900`) entry at
-all**, puts inventory on a stick click, aim on button 8, leaves the POV hat
-unmapped, and points five buttons at raw bits the game never acts on. A pad
-player cannot reach the options screen with it.
+Port addition, 2026-12-29. `controller.ini` sits beside `config.ini` and is the
+only place a pad layout is kept. The game and the launcher both write it, through
+the same code: `src/system/ControllerDefs.h` (kinds, USB ids, raw button orders,
+defaults, reading and writing). The launcher has a copy in its `src/shared`; run
+its `tools/sync_shared.py --write` after a change.
 
-`InstallPadDefaultBindings()` (`src/game/InputSystem.cpp`) installs a usable
-layout, choosing the table that matches whichever backend owns slot 0:
+- One section per kind of pad: `Xbox`, `DualShock3`, `DualShock4`, `DualSense`,
+  `SwitchPro`, `SteamController`, `SteamDeck`, `Generic`. They differ in the names
+  the menus print; the default layout is the same on all, by position.
+- `[Devices]` lists every pad seen as `VID:PID=kind`. The player can change the
+  kind there; it also picks the raw button order on WinMM. Steam's virtual pad
+  (28DE:11FF) is not listed: Steam Deck on a Deck, Xbox elsewhere.
+- Buttons are `pad_button_<n>`, numbered by position: 0-3 lower, right, left and
+  upper face button (A B X Y on Xbox), 4 / 5 L1 / R1, 6 / 7 Select / Start, 8 / 9
+  L3 / R3, 10 / 11 L2 / R2; mask bit = 8 + n. A value can be a list
+  (`Run=pad_button_2, pad_button_10`) or `NONE`.
 
-| Function | XInput | WinMM / HID (DualShock naming) |
-|----------|--------|-------------------------------|
-| action / confirm | A | Cross (button 2) |
-| cancel / run | B, LT | Circle (3), L2 (7) |
-| aim | X, LB, RB, RT | Square (1), L1 (5), R2 (8) |
-| inventory | Y, Start | Triangle (4), Options (10) |
-| **options** | **Back** | **Share (9)** |
+| Function | Default (PlayStation name) | What it feeds |
+|---|---|---|
+| `Action` | CROSS | raw `0x0080` |
+| `Run` | SQUARE | raw `0x0040`, remapped `0x0200` only |
+| `Cancel` | CIRCLE | raw `0x0040`, remapped `0x8000` only |
+| `Aim` | R1 | raw `0x0008` |
+| `Inventory` / `Options` | START / SELECT | raw `0x0800` / `0x0900` |
+| `ItemTurnRight` / `ItemTurnLeft` | R1 / L1 | the item viewer, `viewer_item_input` |
+| `ItemZoomIn` / `ItemZoomOut` | R2 / L2 | the item viewer, `viewer_item_input` |
 
-Both tables also map the POV hat (bits 4-7), which the original left blank.
+Moving is always the d-pad and the left stick and cannot be bound.
 
-### Overwrite policy
+**The keyboard's item keys** (E / Q turn, W / S zoom) are key slots 14-17 of
+`g_keyBindingData` / `KeyDef`, unused in the original. `InitInputKeyBindings` fills
+them when a config or save from before has zeros there.
 
-It **only** replaces a table that is empty or byte-identical to
-`g_JoyRemapTblLegacyJoyDefault` (the original layout, kept in `Globals.cpp`
-next to the live table — keep the two in sync). Anything the player configured,
-including what the SideWinder screen writes, is recognised and left alone, so
-the call is idempotent and safe to repeat.
+**Run and cancel** are one raw bit in the original. `PlayerPad_Update` drops the
+other one's bit from the remapped word when only one of the two pad buttons is
+held (`SplitRunCancel`); a menu that reads the raw word asks `g_padRunOnly`. The
+keyboard's key still does both.
 
-### Where it is called
+**Which pad it is.** XInput: the undocumented export 108 of `xinput1_4.dll` gives
+the ids (as SDL uses it). WinMM: `JOYCAPS.wMid/wPid`. Linux: SDL's vendor and
+product, then SDL's own type. `Controllers_SetDevice` turns them into a kind;
+`Controllers_Apply` (every frame a pad is present, and after a save load) writes
+that section into `g_JoyRemapTbl[1]`. The table inside a save file is ignored, and
+so is the `[Input] PadDef` older builds kept in config.ini.
 
-- `InputUpdate()`, every frame a pad is present.
-- `RestoreSaveBlock()`, after a save load has rewritten the table.
+**Button order.** The mask has one order for every pad, the XInput backend's. WinMM
+buttons go through `padcfg::hidOrder` / `hidButtons`; on Linux
+`SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` stops SDL from swapping A/B and X/Y on
+Nintendo pads.
 
-> **Trap:** do **not** gate this on a false→true transition of
-> `g_bPadConnected`. `InitializeMarniSystem` already sets that flag from the
-> startup probe, long before the first `InputUpdate`, so such a transition
-> never happens. Gating it that way left the title and save screens on the
-> original table — whose stick entries (0-3) are populated but whose hat
-> entries (4-7) are empty, which presents as "the analogue stick moves the menu
-> but the D-pad does nothing" while gameplay after a save load works fine.
+**Hot-plug.** `WM_DEVICECHANGE` makes the WinMM devices be looked for again a second
+later (`MarniPadDevicesChanged`); the first that answers is slot 0. On Linux a
+detached pad is closed and another looked for.
+
+Limits: WinMM cannot vibrate a pad, and a Switch Pro over USB sends nothing until
+it gets Nintendo's handshake (Bluetooth or Steam Input work).
 
 ---
 
@@ -208,7 +226,8 @@ dead for the rest of the session, title screen included, while the keyboard
 kept working (table[0] is intact).
 
 `RestoreSaveBlock` now falls back to the other backup, then to the live table,
-when the restored table is empty — then runs `InstallPadDefaultBindings()`.
+when the restored table is empty — then applies `controller.ini`, which
+wins over whatever the save held (§4).
 Saves written after this fix round-trip correctly.
 
 Verified against the shipped saves:
@@ -365,10 +384,12 @@ why this pair was chosen over Back+Start (options + inventory would both fire).
 | `src/marni/MarniXInput.h` / `.cpp` | XInput backend (new). Slot scan, deadzone, mask synthesis, throttled hot-plug |
 | `src/marni/MarniInput.h` / `.cpp` | Marni input class: keyboard, WinMM sweep, XInput arbitration, `MarniPadIsConnected` |
 | `src/marni/MarniSystem.cpp` | `InitJoysticks()` startup call site, `g_bPadConnected` probe |
-| `src/game/InputSystem.cpp` | `JoyToPSX`, `ReadPadBoth`, `InputUpdate`, `PlayerPad_Update`, pad default tables + `InstallPadDefaultBindings` |
+| `src/game/InputSystem.cpp` | `JoyToPSX`, `ReadPadBoth`, `InputUpdate`, `PlayerPad_Update`, the run / cancel split |
+| `src/system/ControllerDefs.h` | Pad kinds, ids, button orders, defaults, `controller.ini` format (shared with the launcher) |
+| `src/system/Controllers.h` / `.cpp` | The connected pad's layout: load, save, apply |
 | `src/game/OptionsMenu.cpp` | Binding editors, `JOY_SCAN_BUTTON_MASK`, button glyph mapping |
 | `src/game/SaveLoadScreen.cpp` | `RestoreSaveBlock` compatibility guard |
-| `src/Globals.cpp` / `.h` | `g_JoyRemapTbl`, `g_JoyRemapTblLegacyJoyDefault`, `g_bPadConnected`, `g_NumControllers` |
+| `src/Globals.cpp` / `.h` | `g_JoyRemapTbl`, `g_bPadConnected`, `g_NumControllers` |
 
 ### XInput backend details
 
@@ -394,8 +415,3 @@ why this pair was chosen over Back+Start (options + inventory would both fire).
 - **SideWinder screen past 8 buttons.** Its rows are eight hardcoded screen
   positions, so widening it means a scrolling list or a second page, not a
   larger table. Left as is by request.
-- **Rumble.** No vibration support; `XInputSetState` is never called.
-- **Per-device button-order detection.** The WinMM default table assumes
-  DualShock HID ordering. On an XInput-era pad seen through WinMM every core
-  action is still reachable, but shifted by one face button. Keying the table
-  off `joyGetDevCapsA`'s `wMid` / `wPid` would fix that properly.

@@ -34,6 +34,13 @@ original's quirks are preserved rather than cleaned up.
   BONUS. Bonuses (outfit unlocks, bonus weapons) are kept across saves and modes in
   `<save folder>/bonus.dat` (`src/game/Bonus.h` has the unlock rules).
 
+- **Controllers (port-added).** `controller.ini`, beside `config.ini`, has one
+  layout per kind of pad and lists the pads seen. Kinds, USB ids, raw button
+  orders, defaults and the file format are all in `src/system/ControllerDefs.h`,
+  shared with the launcher; `src/system/Controllers.cpp` applies the connected
+  pad's section to `g_JoyRemapTbl[1]`. Every backend reports buttons in one order.
+  See `docs/GAMEPAD_INPUT.md`.
+
 - **Outfits (port-added, no original address).** An outfit is a folder,
   `<base tree>/Enemy/outfits/<chris|jill|rebecca>/<id>/` with `outfit.json` and
   `MODEL.EMD` (`src/game/Outfits.h` has the format). The launcher writes the
@@ -220,7 +227,7 @@ repository.
   launcher has to write it there**, and its `Game::buildCompatible()` decides
   which builds are new enough.
 - Its `src/shared` holds copies of `LocaleTextCodec`, `PrintText.h`,
-  `JpnFontTable.h`, `HdTextureHash.h` and `simplewebp.h`: after changing one
+  `JpnFontTable.h`, `ControllerDefs.h`, `HdTextureHash.h` and `simplewebp.h`: after changing one
   here, run its `tools/sync_shared.py --write`.
 - Full-screen `.pix` / 16 bpp `.tim` files may be stored as `.webp` of the same
   name (`LoadScreenWebp`, `FileLoader.cpp`).

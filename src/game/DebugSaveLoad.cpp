@@ -36,6 +36,7 @@
 #include "../Globals.h"
 #include "../DebugPrint.h"
 #include "../system/AssetPath.h"
+#include "../system/Controllers.h"
 #include "saturn/SaturnBattle.h"
 #include <cstdio>
 #include <cstring>
@@ -117,7 +118,7 @@ static void DebugRestoreSaveBlock(const char* fileBuffer, int fileSize)
             }
         }
 
-        InstallPadDefaultBindings();
+        if (g_bPadConnected) Controllers_Apply();
     }
 }
 

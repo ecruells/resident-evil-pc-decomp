@@ -108,6 +108,7 @@
     <ClCompile Include="src\platform\win32\platform.cpp" />
     <ClCompile Include="src\platform\win32\video.cpp" />
     <ClCompile Include="src\system\ConfigFile.cpp" />
+    <ClCompile Include="src\system\Controllers.cpp" />
     <ClCompile Include="src\Globals.cpp" />
     <ClCompile Include="src\game\SoundApi.cpp" />
     <ClCompile Include="src\game\SoundTables.cpp" />
@@ -248,6 +249,8 @@
     <ClInclude Include="src\system\PngImage.h" />
     <ClInclude Include="src\system\WebpImage.h" />
     <ClInclude Include="src\system\HdTextures.h" />
+    <ClInclude Include="src\system\Controllers.h" />
+    <ClInclude Include="src\system\ControllerDefs.h" />
     <ClInclude Include="src\system\HdTextureHash.h" />
     <ClInclude Include="src\game\RoomBackgroundWebp.h" />
     <ClInclude Include="src\third_party\simplewebp.h" />

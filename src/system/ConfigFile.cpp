@@ -8,6 +8,7 @@
 #include "AssetPath.h"   // SetAssetBase / SetSaveRoot / SetAssetVersion
 #include "HdTextures.h"  // HdTextures_Configure
 #include "../game/Outfits.h"  // outfit_configure
+#include "Controllers.h"
 #include "Locale.h"      // Locale_Configure / Locale_Resolve
 
 #include <stdio.h>
@@ -604,13 +605,6 @@ BOOL ConfigFile_Load(void)
     if (ReadValue(path, "Input", "SideDef", buf, sizeof(buf))) {
         HexDecode(buf, g_joystickBindingData, (int)sizeof(g_joystickBindingData));
     }
-    // The gamepad layout the title screen's options menu saved. Only a
-    // complete value is taken: a short one would leave half a table behind.
-    if (ReadValue(path, "Input", "PadDef", buf, sizeof(buf)) &&
-        strlen(buf) == sizeof(g_JoyRemapTbl[1]) * 2) {
-        HexDecode(buf, (BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]));
-    }
-
     // Asset and save folders. [Assets] Path is the folder that holds the USA/
     // and JPN/ trees; [Save] Path is where savedat*.dat goes. Both are relative
     // to the executable's directory unless written absolute.
@@ -713,6 +707,8 @@ BOOL ConfigFile_Load(void)
                GetAssetModeName()[0] ? GetAssetModeName() : "(none)",
                g_bPs1EndingCredits ? 1 : 0);
 
+    Controllers_Load();
+
     // The port always renders in hardware; the original's adapter picker is gone.
     g_dwSelectedDisplayAdapterID = 1;
     g_dwSelectedDisplayModeID = 0;
@@ -774,8 +770,6 @@ static void SaveKeys(int what, int gameMode, const char* localeId)
         SetValue(kOwnedKeys[i].section, kOwnedKeys[i].key, values[i], lines, &count);
     }
 
-    // Static: this runs on a game task's stack when the options menu saves.
-    static char padHex[32 * 4 * 2 + 1];
     if (what != 0) {
         char game[kGameKeyCount][16];
         // The tree a legacy install would need for this language; with BIO/
@@ -801,11 +795,9 @@ static void SaveKeys(int what, int gameMode, const char* localeId)
         for (int i = (what == 2) ? kFirstSoundKey : 0; i < kGameKeyCount; ++i) {
             SetValue(kGameKeys[i].section, kGameKeys[i].key, game[i], lines, &count);
         }
-        // The gamepad layout: g_JoyRemapTbl[1], 32 little-endian dwords. A key
-        // of its own - SideDef above is the 1997 installer's blob, which the
-        // game reads and writes back but never applies to the live table.
-        HexEncode((const BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]), padHex);
-        if (what == 1) SetValue("Input", "PadDef", padHex, lines, &count);
+        // The gamepad layout has a file of its own. (SideDef above is the 1997
+        // installer's blob, read and written back but never applied.)
+        Controllers_Save();
         // Port-added: the outfit of each playable character (game/Outfits.h).
         for (int c = 0; what == 1 && c < OUTFIT_CHAR_COUNT; ++c) {
             SetValue("Outfits", outfit_config_key(c), outfit_config_value(c), lines, &count);

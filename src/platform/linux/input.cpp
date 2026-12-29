@@ -15,6 +15,7 @@
 #include "marni/MarniInput.h"
 #include "marni/MarniXInput.h"
 #include "marni/PadAnalog.h"
+#include "system/Controllers.h"
 
 #include <SDL2/SDL.h>
 
@@ -28,9 +29,27 @@ static Uint32 s_nextRescan = 0;
 static const int kDeadzone = 10000;                 // MARNI_XI_DEFAULT_DEADZONE
 static const int kTriggerThreshold = 3855;          // XInput's 30/255, scaled
 
+// What SDL takes the pad for, when its ids are not in ControllerDefs.h (clones).
+static int SdlPadType(void)
+{
+    switch (SDL_GameControllerGetType(s_pad)) {
+    case SDL_CONTROLLER_TYPE_XBOX360:
+    case SDL_CONTROLLER_TYPE_XBOXONE: return padcfg::XBOX;
+    case SDL_CONTROLLER_TYPE_PS3:     return padcfg::DUALSHOCK3;
+    case SDL_CONTROLLER_TYPE_PS4:     return padcfg::DUALSHOCK4;
+    case SDL_CONTROLLER_TYPE_PS5:     return padcfg::DUALSENSE;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: return padcfg::SWITCH_PRO;
+    default: return padcfg::GENERIC;
+    }
+}
+
 static void TryOpenPad(void)
 {
-    if (s_pad != NULL) return;
+    if (s_pad != NULL) {
+        if (SDL_GameControllerGetAttached(s_pad)) return;
+        SDL_GameControllerClose(s_pad);     // unplugged: look for another
+        s_pad = NULL;
+    }
 
     // Throttled rescan, like the Windows backend's one-second throttle, so a
     // pad plugged in mid-session is picked up without polling every frame.
@@ -44,6 +63,8 @@ static void TryOpenPad(void)
             s_pad = SDL_GameControllerOpen(i);
             if (s_pad != NULL) {
                 fprintf(stderr, "[PAD] opened: %s\n", SDL_GameControllerName(s_pad));
+                Controllers_SetDevice(SDL_GameControllerGetVendor(s_pad),
+                                      SDL_GameControllerGetProduct(s_pad), SdlPadType());
                 break;
             }
         }
@@ -178,6 +199,9 @@ void CMarniDirectInput::UpdateAllInputStates(MasterInputState* pState)
 
 void CMarniDirectInput::InitJoysticks(MasterInputState* pState)
 {
+    // Buttons by position on every pad: SDL otherwise swaps A/B and X/Y on
+    // Nintendo's to follow what is printed on them.
+    SDL_SetHint("SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "0");
     SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
     TryOpenPad();
     pState->joystickCount = (s_pad != NULL) ? 1u : 0u;

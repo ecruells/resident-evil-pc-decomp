@@ -89,3 +89,6 @@ public:
 // Slot 0 is the only entry the game reads (ReadPadBoth, read_sidewinder_pad),
 // so this is exactly "can a pad drive the game right now".
 bool MarniPadIsConnected(void);
+
+// Port addition: a device was plugged in or out (Windows).
+void MarniPadDevicesChanged(void);

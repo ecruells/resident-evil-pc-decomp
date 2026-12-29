@@ -19,6 +19,7 @@
 #include <cstring>
 #include <ctime>
 #include "../system/AssetPath.h"
+#include "../system/Controllers.h"
 #include "../system/Locale.h"
 #include "LocaleText.h"
 
@@ -995,10 +996,8 @@ static void RestoreSaveBlock(const char* fileBuffer, int fileSize)
             }
         }
 
-        // Saves predating pad support carry the original layout, which has no
-        // OPTIONS binding - swap in the port defaults. A configured table is
-        // recognised and left as it was saved.
-        InstallPadDefaultBindings();
+        // Port addition: controller.ini has the pad's layout, not the save.
+        if (g_bPadConnected) Controllers_Apply();
     }
 }
 

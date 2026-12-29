@@ -147,7 +147,6 @@ extern BOOL          g_isSideWinderConnected;          // 0x004d46b0
 // with the one-shot above (see docs); the title screen, character select,
 // save/load screen and the joystick remap-table selection all mean this one.
 extern BOOL          g_bPadConnected;
-extern const DWORD   g_JoyRemapTblLegacyJoyDefault[32];
 extern BYTE          g_InstallFlagData;
 extern int           g_InstallFlagDataLoaded;
 // The registry pair. LoadInstallationConfiguration reads "Play Number" into
@@ -1941,9 +1940,11 @@ DWORD PlayerPad_Update(void);
 DWORD ReadPadBoth(void);
 DWORD JoyToPSX(DWORD pcMask, int player);
 void  InitInputKeyBindings(void);
-// Replaces g_JoyRemapTbl[1] with the port's pad defaults, but only when the
-// table is empty or still the untouched original layout. Safe to call often.
-void  InstallPadDefaultBindings(void);
+// Port addition: the keys that turn (right, left) and zoom (in, out) an examined
+// item, in four g_keyBindingData slots that do nothing in the original.
+#define ITEM_KEY_SLOT  14
+#define ITEM_KEY_COUNT 4
+extern int g_padRunOnly;   // port addition: raw 0x40 is the pad's run button, not cancel
 int   read_sidewinder_pad(void);
 void  OnKeyDown(HWND hwnd, WPARAM wparam);
 

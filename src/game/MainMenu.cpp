@@ -16,6 +16,7 @@
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
 #include "../system/Locale.h"
+#include "../system/Controllers.h"
 #include "../DebugPrint.h"
 #include "LocaleText.h"
 #include "FileLoader.h"
@@ -6245,6 +6246,14 @@ static void FUN_0044eb30(void)
     DAT_00ae9f68 = FUN_0040a990(g_viewerSvecBe0fa0.y, g_viewerSvecBe0fa0.x);
 }
 
+// Port addition: an item function's key (KeyDef) or pad button (controller.ini)
+// is held. `function` is one of padcfg's last four, in the key slots' order.
+static BOOL viewer_item_input(int function)
+{
+    const int slot = ITEM_KEY_SLOT + function - padcfg::TURN_RIGHT;
+    return (g_pMasterInputState.keyboardPrev & (1u << slot)) != 0 || Controllers_Held(function);
+}
+
 // (0x0044e660) - Viewer action 0: display mode (rotation + examine confirm)
 static void FUN_0044e660(void)
 {
@@ -6331,8 +6340,21 @@ static void FUN_0044e660(void)
             } else {
                 DAT_00ae9f50 = 0;
             }
+            // Port addition: the examine keys and pad buttons (viewer_item_input).
+            // They come before the aim button's zoom below, which shares R1 by default.
+            const BOOL turnRight = viewer_item_input(padcfg::TURN_RIGHT);
+            const BOOL turnLeft = viewer_item_input(padcfg::TURN_LEFT);
+            const BOOL zoomIn = viewer_item_input(padcfg::ZOOM_IN);
+            const BOOL zoomOut = viewer_item_input(padcfg::ZOOM_OUT);
+            if (turnRight != turnLeft) DAT_00ae9f4e = turnRight ? -0x20 : 0x20;
+            if (zoomIn != zoomOut) {
+                DAT_00aea04c = DAT_00aea04c + (zoomIn ? 0x64 : -0x64);
+                if (DAT_00aea04c > 0x2920) DAT_00aea04c = 0x2920;
+                if (DAT_00aea04c < 0x1980) DAT_00aea04c = 0x1980;
+            }
             // Aim button (raw 0x08) zooms without needing shift
-            if ((g_PlayerPadHeld & 0x08) != 0) {
+            if (turnRight || turnLeft || zoomIn || zoomOut) {
+            } else if ((g_PlayerPadHeld & 0x08) != 0) {
                 DAT_00aea04c = DAT_00aea04c - 0x64;
                 if (DAT_00aea04c < 0x1980) DAT_00aea04c = 0x1980;
             } else if ((g_PlayerPadHeld & 0x1000) != 0) {

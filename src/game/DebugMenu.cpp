@@ -292,7 +292,7 @@ static int DebugMenu_SampleKeys(void)
     if (pad & DBGPAD_UP)     keys |= DBGKEY_UP;
     if (pad & DBGPAD_DOWN)   keys |= DBGKEY_DOWN;
     if (pad & DBGPAD_ACTION) keys |= DBGKEY_CONFIRM;
-    if (pad & DBGPAD_CANCEL) keys |= DBGKEY_ESC;
+    if ((pad & DBGPAD_CANCEL) && !g_padRunOnly) keys |= DBGKEY_ESC;
     return keys;
 }
 

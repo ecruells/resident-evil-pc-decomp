@@ -14,6 +14,7 @@
 #include "../system/AssetPath.h"
 #include "../system/Locale.h"
 #include "../system/ConfigFile.h"
+#include "../system/Controllers.h"
 #include "../system/HdTextures.h"
 #include "Bonus.h"
 #include "Font8U.h"
@@ -26,7 +27,6 @@
 #include "saturn/SaturnBattle.h"
 #include "TitleMenuFont.h"
 #include "Vibration.h"
-#include "../marni/MarniXInput.h"     // MARNI_XI_BTN_LTRIGGER / RTRIGGER
 
 #include <cstdarg>
 #include <cstdio>
@@ -144,10 +144,23 @@ static const OptFunction kFunctions[] = {
     { "AIM",       0x0008 },
     { "INVENTORY", 0x0800 },
     { "OPTIONS",   0x0900 },
+    // Port-added: one key slot each (ITEM_KEY_SLOT) and no pad word value.
+    { "ITEM TURN RIGHT", 0 },
+    { "ITEM TURN LEFT",  0 },
+    { "ITEM ZOOM IN",    0 },
+    { "ITEM ZOOM OUT",   0 },
 };
 #define FUNCTION_COUNT ((int)(sizeof(kFunctions) / sizeof(kFunctions[0])))
+#define FIRST_ITEM_FUNCTION (FUNCTION_COUNT - ITEM_KEY_COUNT)
 
-// The INPUT page is three tabs, switched with Q / E or LT / RT.
+// The gamepad's, in padcfg::Function order (system/ControllerDefs.h). Moving is
+// not in it: that is always the d-pad and the stick.
+static const char* const kPadFunctions[padcfg::PAD_FUNCTION_COUNT] = {
+    "ACTION", "RUN", "CANCEL", "AIM", "INVENTORY", "OPTIONS",
+    "ITEM TURN RIGHT", "ITEM TURN LEFT", "ITEM ZOOM IN", "ITEM ZOOM OUT",
+};
+
+// The INPUT page is three tabs, switched with Q / E or L2 / R2.
 enum { INPUT_TAB_GENERAL, INPUT_TAB_KEYBOARD, INPUT_TAB_GAMEPAD, INPUT_TAB_COUNT };
 // GENERAL: the Dual Shock Ver.'s pad settings (port-added) and BACK.
 #define INPUT_GEN_ANALOG      0
@@ -155,18 +168,16 @@ enum { INPUT_TAB_GENERAL, INPUT_TAB_KEYBOARD, INPUT_TAB_GAMEPAD, INPUT_TAB_COUNT
 #define INPUT_GEN_BACK        2
 #define INPUT_GEN_ROWS        3
 // KEYBOARD / GAMEPAD: one row per function, then that device's reset and BACK.
-#define INPUT_BIND_RESET      (FUNCTION_COUNT)
-#define INPUT_BIND_BACK       (FUNCTION_COUNT + 1)
-#define INPUT_BIND_ROWS       (FUNCTION_COUNT + 2)
 #define INPUT_TOP             48      // first row, under the tab bar
 #define INPUT_TAB_Y           30
-#define INPUT_BIND_X          120     // binding column; 23 cells to the panel edge
+#define INPUT_BIND_X          144     // binding column; 20 cells to the panel edge
+#define INPUT_KEY_PITCH       10      // the keyboard tab has 15 rows
 
 // The shipped keyboard layout (g_keyBindingData's initialiser, 0x004d4730).
 static const unsigned char kDefaultKeys[32] = {
     0x26, 0x28, 0x25, 0x27, 0,    'V',  0,    0,
-    0,    0,    'X',  'C',  0,    'Z',  0,    0,
-    0,    0,    0,    0,    0,    0,    0,    0,
+    0,    0,    'X',  'C',  0,    'Z',  'E',  'Q',
+    'W',  'S',  0,    0,    0,    0,    0,    0,
     0,    0,    0,    'A',  0x11, 0x0D, 0x20, 0x1B,
 };
 
@@ -190,7 +201,7 @@ static const unsigned char kBindableKeys[] = {
 static int s_inputColumn = 0;         // the device being captured: 0 = keyboard, 1 = gamepad
 static int s_inputTab = INPUT_TAB_GENERAL;
 static int s_inputCursor[INPUT_TAB_COUNT];
-static unsigned int s_tabPrev = ~0u;  // Q / E / LT / RT held last frame (bit 0 = previous, 1 = next)
+static unsigned int s_tabPrev = ~0u;  // Q / E / L2 / R2 held last frame (bit 0 = previous, 1 = next)
 static int s_padInUse = -1;           // the footer names the pad's buttons; -1 = not decided yet
 static unsigned int s_devPadPrev = ~0u;
 static int s_devKeyPrev = 1;
@@ -423,7 +434,7 @@ static unsigned int opt_nav_held(void)
     if (pad & OPT_PAD_LEFT)    held |= NAV_LEFT;
     if (pad & OPT_PAD_RIGHT)   held |= NAV_RIGHT;
     if (pad & OPT_PAD_CONFIRM) held |= NAV_CONFIRM;
-    if (pad & OPT_PAD_CANCEL)  held |= NAV_CANCEL;
+    if ((pad & OPT_PAD_CANCEL) && !g_padRunOnly) held |= NAV_CANCEL;
 
     if (plat_key_state(VK_UP)     & 0x8000) held |= NAV_UP;
     if (plat_key_state(VK_DOWN)   & 0x8000) held |= NAV_DOWN;
@@ -903,31 +914,48 @@ static const char* key_name(unsigned char vk, char* buf, size_t size)
     return buf;
 }
 
-// Pad mask bit -> name. Bits 0-3 are the stick, 4-7 the POV hat / D-pad, 8 and
-// up the buttons (MarniInput.h's mask contract).
+static void upper_copy(const char* text, char* buf, size_t size)
+{
+    size_t i = 0;
+    for (; text[i] != '\0' && i + 1 < size; i++) {
+        buf[i] = (text[i] >= 'a' && text[i] <= 'z') ? (char)(text[i] - 32) : text[i];
+    }
+    buf[i] = '\0';
+}
+
+// Pad mask bit -> what the connected pad has printed on that button.
 static const char* pad_name(int bit, char* buf, size_t size)
 {
-    static const char* const kDirs[8] = {
-        "LS-U", "LS-D", "LS-L", "LS-R", "DP-U", "DP-D", "DP-L", "DP-R",
-    };
-    if (bit >= 0 && bit < 8) return kDirs[bit];
-    snprintf(buf, size, "B%d", bit - 7);
+    upper_copy(padcfg::buttonLabel(Controllers_Type(), bit), buf, size);
     return buf;
+}
+
+// Rows of the tab being shown that bind something.
+static int input_function_count(void)
+{
+    return s_inputTab == INPUT_TAB_GAMEPAD ? (int)padcfg::PAD_FUNCTION_COUNT : FUNCTION_COUNT;
+}
+
+// Key slot `slot` belongs to keyboard function `function`.
+static int key_slot_does(int slot, int function)
+{
+    if (function >= FIRST_ITEM_FUNCTION) return slot == ITEM_KEY_SLOT + function - FIRST_ITEM_FUNCTION;
+    return g_JoyRemapTbl[0][slot] == kFunctions[function].mask;
 }
 
 // Every binding of one function in one column, space separated, cut to fit.
 static void binding_list(int function, int column, char* out, size_t size)
 {
-    const unsigned int mask = kFunctions[function].mask;
+    const unsigned int buttons = column == 0 ? 0 : Controllers_Buttons(function);
     char name[12];
     out[0] = '\0';
     for (int i = 0; i < 32; i++) {
         const char* n = NULL;
         if (column == 0) {
-            if (g_JoyRemapTbl[0][i] == mask && g_keyBindingData[i] != 0) {
+            if (key_slot_does(i, function) && g_keyBindingData[i] != 0) {
                 n = key_name(g_keyBindingData[i], name, sizeof(name));
             }
-        } else if (g_JoyRemapTbl[1][i] == mask) {
+        } else if (buttons & (1u << i)) {
             n = pad_name(i, name, sizeof(name));
         }
         if (n == NULL) continue;
@@ -941,37 +969,24 @@ static void binding_list(int function, int column, char* out, size_t size)
 
 // Give `function` the key `vk`. The function's first slot takes it; if another
 // slot already had that key it gets the first slot's old key, so no function
-// loses its only binding and no key ends up on two functions.
+// loses its only binding and no key ends up on two functions. The item keys are a
+// set of their own, as on the pad.
 static void bind_key(int function, unsigned char vk)
 {
-    const unsigned int mask = kFunctions[function].mask;
+    const int isItem = function >= FIRST_ITEM_FUNCTION;
     int primary = -1;
     for (int i = 0; i < 32; i++) {
-        if (g_JoyRemapTbl[0][i] == mask) { primary = i; break; }
+        if (key_slot_does(i, function)) { primary = i; break; }
     }
     if (primary < 0) return;
     for (int i = 0; i < 32; i++) {
         if (i == primary || g_keyBindingData[i] != vk) continue;
-        if (g_JoyRemapTbl[0][i] == mask) return;       // already bound to it
+        if ((i >= ITEM_KEY_SLOT && i < ITEM_KEY_SLOT + ITEM_KEY_COUNT) != (isItem != 0)) continue;
+        if (key_slot_does(i, function)) return;       // already bound to it
         g_keyBindingData[i] = g_keyBindingData[primary];
     }
     g_keyBindingData[primary] = vk;
     InitInputKeyBindings();
-}
-
-// The same for a pad button: the button takes the function, and the function's
-// first button takes what the button did before.
-static void bind_pad(int function, int bit)
-{
-    const DWORD mask = kFunctions[function].mask;
-    if (bit < 0 || bit >= 32 || g_JoyRemapTbl[1][bit] == mask) return;
-    int primary = -1;
-    for (int i = 0; i < 32; i++) {
-        if (g_JoyRemapTbl[1][i] == mask) { primary = i; break; }
-    }
-    const DWORD previous = g_JoyRemapTbl[1][bit];
-    g_JoyRemapTbl[1][bit] = mask;
-    if (primary >= 0) g_JoyRemapTbl[1][primary] = previous;
 }
 
 static int capture_any_key_down(void)
@@ -989,13 +1004,14 @@ static int input_capture(int function)
 
     const int escape = (plat_key_state(VK_ESCAPE) & 0x8000) != 0;
     const int key = capture_any_key_down();
-    const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
+    // Not the directions: they always move.
+    const unsigned int buttons =
+        g_bPadConnected ? (unsigned int)read_sidewinder_pad() & padcfg::kButtonMask : 0;
 
     if (s_capture == 1) {
         // The confirm press that started the capture may still be down. Only
-        // the device being captured is waited on: a pad resting off-centre
-        // must not hold up a keyboard binding, nor the other way round.
-        const int busy = (s_inputColumn == 0) ? (key != 0) : (pad != 0);
+        // the device being captured is waited on.
+        const int busy = (s_inputColumn == 0) ? (key != 0) : (buttons != 0);
         if (!busy && !escape) {
             s_capture = 2;
             s_captureTimer = CAPTURE_TIMEOUT_FRAMES;
@@ -1011,10 +1027,10 @@ static int input_capture(int function)
         bind_key(function, (unsigned char)key);
         finished = 1;
         opt_sfx(SFX_TITLE_TYPE02);
-    } else if (s_inputColumn == 1 && pad != 0) {
+    } else if (s_inputColumn == 1 && buttons != 0) {
         int bit = 0;
-        while (bit < 32 && (pad & (1u << bit)) == 0) bit++;
-        bind_pad(function, bit);
+        while ((buttons & (1u << bit)) == 0) bit++;
+        Controllers_Bind(function, bit);
         finished = 1;
         opt_sfx(SFX_TITLE_TYPE02);
     }
@@ -1040,13 +1056,13 @@ static void input_track_device(void)
     s_devKeyPrev = key;
 }
 
-// Q / E or LT / RT this frame: -1 previous tab, +1 next, 0 none.
+// Q / E or L2 / R2 this frame: -1 previous tab, +1 next, 0 none.
 static int input_tab_step(void)
 {
     const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
     unsigned int held = 0;
-    if ((plat_key_state('Q') & 0x8000) || (pad & MARNI_XI_BTN_LTRIGGER)) held |= 1;
-    if ((plat_key_state('E') & 0x8000) || (pad & MARNI_XI_BTN_RTRIGGER)) held |= 2;
+    if ((plat_key_state('Q') & 0x8000) || (pad & (1u << padcfg::L2))) held |= 1;
+    if ((plat_key_state('E') & 0x8000) || (pad & (1u << padcfg::R2))) held |= 2;
     const unsigned int pressed = held & ~s_tabPrev;
     s_tabPrev = held;
     if (pressed == 1) return -1;
@@ -1059,8 +1075,13 @@ static void input_draw_tabs(void)
     static const char* const kTabName[INPUT_TAB_COUNT] = { "GENERAL", "KEYBOARD", "GAMEPAD" };
     const int pad = s_padInUse > 0;
     // The two switch buttons sit at the ends of the bar.
-    opt_text(OPT_ROW_X, INPUT_TAB_Y, COL_DISABLED, pad ? "LT" : "Q");
-    opt_text_right(OPT_ROW_X + 288 - (pad ? 2 : 1) * 8, INPUT_TAB_Y, COL_DISABLED, pad ? "RT" : "E");
+    char left[12] = "Q", right[12] = "E";
+    if (pad) {
+        pad_name(padcfg::L2, left, sizeof(left));
+        pad_name(padcfg::R2, right, sizeof(right));
+    }
+    opt_text(OPT_ROW_X, INPUT_TAB_Y, COL_DISABLED, "%s", left);
+    opt_text_right(OPT_ROW_X + 288 - (int)strlen(right) * 8, INPUT_TAB_Y, COL_DISABLED, "%s", right);
     for (int i = 0; i < INPUT_TAB_COUNT; i++) {
         const int centre = 80 + i * 80;
         const int len = (int)strlen(kTabName[i]);
@@ -1068,18 +1089,6 @@ static void input_draw_tabs(void)
         if (here) opt_rect(centre - 40, INPUT_TAB_Y - 2, 80, 12, 0x30, 50);
         opt_text_centre(centre - len * 4, INPUT_TAB_Y, here ? COL_SELECTED : COL_NORMAL,
                         "%s", kTabName[i]);
-    }
-}
-
-static void input_reset_pad(void)
-{
-    // An empty table is what InstallPadDefaultBindings fills in, with the
-    // layout that matches the connected pad's backend.
-    memset(g_JoyRemapTbl[1], 0, sizeof(g_JoyRemapTbl[1]));
-    InstallPadDefaultBindings();
-    if (g_JoyRemapTbl[1][0] == 0) {
-        memcpy(g_JoyRemapTbl[1], g_JoyRemapTblLegacyJoyDefault, sizeof(g_JoyRemapTbl[1]));
-        InstallPadDefaultBindings();
     }
 }
 
@@ -1134,19 +1143,21 @@ static void input_tab_general(unsigned int nav)
     opt_draw_rows_at(*cursor, 288, INPUT_TOP);
 }
 
-// KEYBOARD / GAMEPAD: the nine functions with every binding of this device,
+// KEYBOARD / GAMEPAD: the functions with every binding of this device,
 // then the device's reset and BACK.
 static void input_tab_bindings(unsigned int nav, int capturing)
 {
     const int column = (s_inputTab == INPUT_TAB_GAMEPAD) ? 1 : 0;
+    const int functions = input_function_count();
+    const int resetRow = functions, backRow = functions + 1;
     int* cursor = &s_inputCursor[s_inputTab];
-    s_rowCount = INPUT_BIND_ROWS;
+    s_rowCount = functions + 2;
 
     if (!capturing) {
         opt_move_cursor(cursor, nav);
         if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
         if (nav & NAV_CONFIRM) {
-            if (*cursor < FUNCTION_COUNT) {
+            if (*cursor < functions) {
                 if (column == 0 || g_bPadConnected) {
                     s_inputColumn = column;
                     s_capture = 1;
@@ -1154,12 +1165,12 @@ static void input_tab_bindings(unsigned int nav, int capturing)
                 } else {
                     opt_sfx(SFX_TITLE_CANCEL);
                 }
-            } else if (*cursor == INPUT_BIND_RESET) {
+            } else if (*cursor == resetRow) {
                 if (column == 0) {
                     memcpy(g_keyBindingData, kDefaultKeys, sizeof(kDefaultKeys));
                     InitInputKeyBindings();
                 } else {
-                    input_reset_pad();
+                    Controllers_Reset();
                 }
                 opt_sfx(SFX_TITLE_TYPE02);
             } else {
@@ -1169,22 +1180,30 @@ static void input_tab_bindings(unsigned int nav, int capturing)
         }
     }
 
-    char list[24];
-    for (int row = 0; row < INPUT_BIND_ROWS; row++) {
+    // Whose buttons these are.
+    if (column == 1 && g_bPadConnected) {
+        char name[24];
+        upper_copy(padcfg::typeInfo(Controllers_Type()).name, name, sizeof(name));
+        opt_text_right(OPT_ROW_X + 288 - (int)strlen(name) * 8, OPT_TITLE_Y, COL_DISABLED, "%s", name);
+    }
+
+    const int pitch = column == 0 ? INPUT_KEY_PITCH : OPT_ROW_PITCH;
+    char list[21];
+    for (int row = 0; row < s_rowCount; row++) {
         // A small gap sets the reset and BACK apart from the functions.
-        const int y = INPUT_TOP + row * OPT_ROW_PITCH + (row >= FUNCTION_COUNT ? 4 : 0);
+        const int y = INPUT_TOP + row * pitch + (row >= functions ? 4 : 0);
         const int here = (row == *cursor);
         const unsigned char colour = here ? COL_SELECTED : COL_NORMAL;
         if (here) opt_rect(OPT_ROW_X - 4, y - 2, 288 + 8, 12, 0x30, 50);
-        if (row == INPUT_BIND_RESET) {
+        if (row == resetRow) {
             opt_text(OPT_ROW_X, y, colour, column == 0 ? "RESET KEYBOARD" : "RESET GAMEPAD");
             continue;
         }
-        if (row == INPUT_BIND_BACK) {
+        if (row == backRow) {
             opt_text(OPT_ROW_X, y, colour, "BACK");
             continue;
         }
-        opt_text(OPT_ROW_X, y, colour, "%s", kFunctions[row].label);
+        opt_text(OPT_ROW_X, y, colour, "%s", column == 0 ? kFunctions[row].label : kPadFunctions[row]);
         if (here && s_capture != 0) {
             opt_text(INPUT_BIND_X, y, COL_GOOD, column == 0 ? "PRESS A KEY" : "PRESS A BUTTON");
         } else if (column == 1 && !g_bPadConnected) {
@@ -1199,10 +1218,10 @@ static void input_tab_bindings(unsigned int nav, int capturing)
     if (s_capture != 0) {
         help = column == 0 ? "PRESS THE NEW KEY. ESC CANCELS"
                            : "PRESS THE NEW BUTTON. ESC CANCELS";
-    } else if (*cursor < FUNCTION_COUNT) {
+    } else if (*cursor < functions) {
         help = (column == 1 && !g_bPadConnected) ? "CONNECT A GAMEPAD TO REBIND IT"
                                                  : "SELECT TO REBIND THIS FUNCTION";
-    } else if (*cursor == INPUT_BIND_RESET) {
+    } else if (*cursor == resetRow) {
         help = column == 0 ? "RESTORE THE DEFAULT KEYS" : "RESTORE THE DEFAULT GAMEPAD LAYOUT";
     } else {
         help = "RETURN TO THE OPTIONS MENU";
@@ -1215,10 +1234,10 @@ static void page_input(unsigned int nav)
     input_track_device();
 
     const int bindTab = s_inputTab != INPUT_TAB_GENERAL;
-    const int capturing = (bindTab && s_inputCursor[s_inputTab] < FUNCTION_COUNT)
+    const int capturing = (bindTab && s_inputCursor[s_inputTab] < input_function_count())
                         ? input_capture(s_inputCursor[s_inputTab]) : 0;
     // Tab buttons are read every frame so a button still held when a capture
-    // ends (LT bound as a function) does not also switch the tab.
+    // ends (L2 bound as a function) does not also switch the tab.
     const int tabStep = input_tab_step();
     if (capturing) {
         nav = 0;
@@ -1229,7 +1248,7 @@ static void page_input(unsigned int nav)
     }
 
     opt_draw_frame_hint("OPTIONS - INPUT",
-                        s_padInUse > 0 ? "LT/RT:TAB ACTION:SELECT CANCEL:BACK"
+                        s_padInUse > 0 ? "ACTION:SELECT   CANCEL:BACK"
                                        : "Q/E:TAB  ENTER:SELECT  ESC:BACK");
     input_draw_tabs();
 

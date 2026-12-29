@@ -421,6 +421,8 @@ The original "Key Def" defaults, unchanged (`g_keyBindingData`, `src/Globals.cpp
 | `X` | Aim — hold to ready the weapon, then press the action key to fire |
 | `Z` | Inventory / status screen |
 | `A` | Options screen |
+| `E` / `Q` | Turn an examined item right / left |
+| `W` / `S` | Zoom an examined item in / out |
 
 ### Game pad
 
@@ -435,35 +437,37 @@ them apart:
 - **SDL_GameController** — the Linux backend (`src/platform/linux/input.cpp`);
   the standard SDL mapping covers Xbox, DualShock/DualSense and Switch Pro pads.
 
-The original joystick defaults had no OPTIONS binding at all, so the port
-installs a usable layout out of the box (`InstallPadDefaultBindings`). It only
-ever replaces a table that is still empty or byte-identical to the 1997
-default — anything configured in the options screen is left untouched.
+The game recognises the pad (Xbox / XInput, DualShock 3 and 4, DualSense, Switch
+Pro, Steam Controller, Steam Deck; anything else is "Generic") and gives it the
+same layout by position:
 
-| XInput / SDL | WinMM / HID (DualShock naming) | Function |
-|---|---|---|
-| Left stick / D-pad | Left stick / D-pad / POV hat | Move and turn |
-| `A` | Cross | Action / confirm |
-| `B` | Circle | Cancel / run |
-| `X`, `LB`, `RB`, `RT` | Square, L1, R1, R2 | Aim |
-| `Y`, `Start` | Triangle, Options | Inventory / status screen |
-| `LT` | L2 | Run |
-| `Back` | Share | Options screen |
+| Button (PlayStation) | Xbox | Switch | Function |
+|---|---|---|---|
+| D-pad, left stick | same | same | Move and turn (always) |
+| Cross | A | B | Action / confirm |
+| Square | X | Y | Run |
+| Circle | B | A | Cancel |
+| R1 | RB | R | Aim; turns an examined item right |
+| L1 | LB | L | Turns an examined item left |
+| R2 / L2 | RT / LT | ZR / ZL | Zoom an examined item in / out |
+| Start | Start | Plus | Inventory / status screen |
+| Select | Back | Minus | Options screen |
 
-A pad may be plugged in or unplugged at any time; the XInput backend rescans
-on a throttle and takes over slot 0 when a pad appears.
+A pad may be plugged in or unplugged at any time.
 
 ### Rebinding
 
-Both layouts are editable from the INPUT page of the title screen's OPTIONS
-menu and from the in-game options menu (see *Options menu* above). Bindings
-are saved to `config.ini`. The original in-game screen ("Key Def" / "Joy Def",
+Keyboard and gamepad are editable from the INPUT page of the title screen's
+OPTIONS menu, from the in-game options menu (see *Options menu* above) and in the
+launcher. Keys are saved to `config.ini`; the gamepad layout goes to
+`controller.ini` beside it, one section per kind of pad, which also lists every pad
+seen under `[Devices]` - change the kind there if one was taken for another. See
+`docs/GAMEPAD_INPUT.md`. The original in-game screen ("Key Def" / "Joy Def",
 with its four direction-mapping presets, `src/game/OptionsMenu.cpp`) is no
 longer reachable.
 
-As in the original, a save file carries the bindings it was made with, and
-loading it restores them - so loading a save made before a rebind brings the
-old layout back until you save again.
+As in the original, a save file carries the keyboard bindings it was made with, and
+loading it restores them. The gamepad's always come from `controller.ini`.
 
 ### System keys
 

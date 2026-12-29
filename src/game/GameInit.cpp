@@ -71,6 +71,15 @@ static void InitSoundAndFadeState(void)
 // ---------------------------------------------------------------------------
 void InitInputKeyBindings(void)
 {
+    // Port addition: a config or a save from before the item keys has none. The
+    // ones in use stay, or the defaults come in.
+    static const BYTE kItemKeys[ITEM_KEY_COUNT] = { 'E', 'Q', 'W', 'S' };
+    for (int i = 0; i < ITEM_KEY_COUNT; i++) {
+        BYTE* key = &g_keyBindingData[ITEM_KEY_SLOT + i];
+        const BYTE live = g_pMasterInputState.keyMap[ITEM_KEY_SLOT + i];
+        if (*key == 0) *key = live != 0 ? live : kItemKeys[i];
+    }
+
     for (int i = 0; i < 32; i++) {
         g_pMasterInputState.keyMap[i] = g_keyBindingData[i];
     }

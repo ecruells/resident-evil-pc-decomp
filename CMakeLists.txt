@@ -38,6 +38,7 @@ set(RE1_SOURCES
     src/system/WebpImage.cpp
     src/system/HdTextures.cpp
     src/system/ConfigFile.cpp
+    src/system/Controllers.cpp
 
     src/marni/MarniBits.cpp
     src/marni/PSXTexture.cpp

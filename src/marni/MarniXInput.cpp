@@ -3,6 +3,7 @@
 
 #include "MarniXInput.h"
 #include "PadAnalog.h"
+#include "../system/Controllers.h"
 #include <xinput.h>
 #include <cstdio>
 
@@ -96,6 +97,21 @@ static int FindPad(void)
     return -1;
 }
 
+// XInput hides which pad it is; its undocumented export 108 (Windows 8 on, also
+// what SDL uses) tells. 0:0 without it.
+static void NamePad(void)
+{
+    struct CapsEx { XINPUT_CAPABILITIES caps; WORD vid, pid, version, unk1; DWORD unk2; };
+    typedef DWORD (WINAPI *GetCapsEx)(DWORD, DWORD, DWORD, CapsEx*);
+    static const GetCapsEx getCaps =
+        (GetCapsEx)GetProcAddress(GetModuleHandleA("xinput1_4.dll"), (LPCSTR)108);
+
+    CapsEx c;
+    ZeroMemory(&c, sizeof(c));
+    if (getCaps == NULL || getCaps(1, (DWORD)s_activeSlot, 0, &c) != ERROR_SUCCESS) c.vid = c.pid = 0;
+    Controllers_SetDevice(c.vid, c.pid, padcfg::XBOX);
+}
+
 void Init()
 {
     s_activeSlot   = -1;
@@ -110,6 +126,7 @@ void Init()
     char dbg[128];
     if (s_activeSlot >= 0) {
         sprintf_s(dbg, "[Marni] XInput: pad on slot %d\n", s_activeSlot);
+        NamePad();
     } else {
         sprintf_s(dbg, "[Marni] XInput: no pad connected\n");
         s_nextScanTick = GetTickCount() + MARNI_XI_RESCAN_MS;
@@ -216,6 +233,7 @@ DWORD Poll()
         s_activeSlot = -1;
         return 0;
     }
+    NamePad();
     return BuildMask(&state.Gamepad);
 }
 
